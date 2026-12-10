@@ -1,0 +1,26 @@
+{
+  "name": "openui-obsidian",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --pool=forks --no-file-parallelism"
+  },
+  "dependencies": {
+    "@openuidev/lang-core": "1.3.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "0.28.2",
+    "jsdom": "26.1.0",
+    "obsidian": "1.5.7",
+    "typescript": "~5.9.0",
+    "vitest": "4.1.12"
+  },
+  "overrides": {
+    "vite": "7.3.8"
+  }
+}

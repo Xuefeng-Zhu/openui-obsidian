@@ -1,0 +1,9 @@
+{
+  "id": "openui",
+  "name": "OpenUI",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Render interactive OpenUI Lang blocks in Obsidian notes.",
+  "author": "Xuefeng Zhu",
+  "isDesktopOnly": false
+}
