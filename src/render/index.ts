@@ -1,0 +1,209 @@
+import { ButtonComponent, type App, type Component } from "obsidian";
+import type { ElementNode, OpenUIError } from "@openuidev/lang-core";
+import type { RendererView } from "@openuidev/lang-core/runtime";
+import { ProgramSession, type ProgramFrame, type ProgramOptions } from "../core/program";
+import type { DefaultComponent } from "../core/library";
+import { button, followUp } from "./actions";
+import { chart, chartDatum } from "./charts";
+import {
+  callout, cardBlock, cardItem, code, entityList, followUps, gallery, heading, icon,
+  image, list, listItem, markdown, mediaText, metric, plain, tag, tags,
+} from "./content";
+import { DomNode, KeyedList, attr, noScope, setText, type Builder, type DomHost } from "./dom";
+import { choiceGroup, datePicker, form, formControl, input, select, selectableCards, slider } from "./forms";
+import { accordion, accordionItem, buttons, carouselComponent, modal, separator, stack, steps, stepsItem, tabItem, tabs } from "./layout";
+import { column, editableTable, table } from "./tables";
+
+const builders = {
+  Accordion: accordion, AccordionItem: accordionItem, AreaChart: chart, BarChart: chart,
+  BoldText: plain, Button: button, Buttons: buttons, Callout: callout, Card: stack, CardHeader: heading,
+  Carousel: carouselComponent, CheckBoxGroup: choiceGroup, CheckBoxItem: option,
+  ChipItem: option, Chips: selectableCards, CodeBlock: code, Col: column,
+  CompositeCardBlock: cardBlock, CompositeCardItem: cardItem, ContextCardBlock: cardBlock, ContextCardItem: cardItem,
+  DatePicker: datePicker, EditableTable: editableTable, EntityList: entityList,
+  FollowUpBlock: followUps, FollowUpItem: followUp, Form: form, FormControl: formControl, HorizontalBarChart: chart,
+  Icon: icon, IconButton: button, IconText: mediaText, Image: image, ImageBlock: image,
+  ImageGallery: gallery, ImageText: mediaText, ImageTextLarge: mediaText, InlineHeader: heading,
+  Input: input, Label: plain, LineChart: chart, ListBlock: list, ListItem: listItem,
+  MarkDownRenderer: markdown, MetricIndicatorInline: metric, MetricIndicatorWithStrikethrough: metric,
+  Modal: modal, OptionCard: option, OptionCards: selectableCards, OverviewCardBlock: cardBlock,
+  OverviewCardItem: cardItem, PieChart: chart, Point: chartDatum, RadarChart: chart, RadialChart: chart,
+  RadioGroup: choiceGroup, RadioItem: option, ScatterChart: chart, ScatterSeries: chartDatum,
+  Select: select, SelectItem: option, Separator: separator, Series: chartDatum, SingleStackedBarChart: chart,
+  Slice: chartDatum, Slider: slider, SnippetCardBlock: cardBlock, SnippetCardItem: cardItem,
+  Stack: stack, Steps: steps, StepsItem: stepsItem, SwitchGroup: choiceGroup, SwitchItem: option,
+  TabItem: tabItem, Table: table, Tabs: tabs, Tag: tag, TagBlock: tags, Text: plain,
+  TextArea: input, TextCallout: callout, TextContent: markdown, VisualCardBlock: cardBlock, VisualCardItem: cardItem,
+} satisfies Record<DefaultComponent, Builder>;
+
+function option(node: DomNode): ReturnType<Builder> {
+  const label = node.el.createEl("span");
+  const details = node.el.createDiv("openui-hint");
+  return (props) => {
+    setText(label, props.label ?? props.title ?? props.name ?? props.value);
+    setText(details, props.description ?? props.subtitle);
+    details.hidden = !details.textContent;
+  };
+}
+
+function createNode(host: DomHost, element: ElementNode) {
+  const name = element.typeName;
+  const builder = Object.prototype.hasOwnProperty.call(builders, name) ? builders[name as DefaultComponent] : option;
+  return new DomNode(host, element, builder);
+}
+
+export interface RendererOptions extends Omit<ProgramOptions, "draw"> {
+  app: App;
+  owner: Component;
+  sourcePath: string;
+}
+
+export class OpenUIRenderer {
+  private readonly mount: HTMLElement;
+  private readonly content: HTMLElement;
+  private readonly status: HTMLElement;
+  private readonly failures: HTMLElement;
+  private readonly diagnostic: HTMLDetailsElement;
+  private readonly summary: HTMLElement;
+  private readonly diagnosticItems: KeyedList<OpenUIError>;
+  private readonly failureItems: KeyedList<OpenUIError>;
+  private readonly root: KeyedList<ElementNode>;
+  private readonly host: DomHost;
+  private readonly session: ProgramSession;
+  private frame?: ProgramFrame;
+  private externalStatus = "";
+
+  constructor(container: HTMLElement, private readonly options: RendererOptions) {
+    this.mount = container.createDiv("openui-block");
+    this.status = this.mount.createDiv({
+      cls: "openui-status",
+      attr: { role: "status", "aria-live": "polite", "aria-atomic": "true" },
+    });
+    this.failures = this.mount.createDiv("openui-failures");
+    this.failures.setAttribute("role", "alert");
+    this.content = this.mount.createDiv("openui-content");
+    this.diagnostic = this.mount.createEl("details", { cls: "openui-diagnostics" });
+    this.diagnostic.hidden = true;
+    this.summary = this.diagnostic.createEl("summary");
+    const list = this.diagnostic.createEl("ul");
+    this.diagnosticItems = new KeyedList(list, errorKey, () => {
+      const el = list.ownerDocument.createElement("li");
+      const code = el.createEl("code");
+      const message = el.createSpan();
+      const hint = el.createDiv("openui-hint");
+      return { el, update(error) {
+        setText(code, error.code);
+        const location = [error.statementId, error.component, error.path].filter(Boolean).join(" · ");
+        setText(message, " " + (location ? location + " — " : "") + error.message);
+        setText(hint, error.hint);
+        hint.hidden = !error.hint;
+      } };
+    });
+
+    this.failureItems = new KeyedList(this.failures, errorKey, () => {
+      const el = this.failures.ownerDocument.createElement("div");
+      const label = el.createEl("span");
+      const retry = new ButtonComponent(el).setButtonText("Retry");
+      retry.buttonEl.type = "button";
+      let current: OpenUIError;
+      retry.onClick(() => {
+        if (current.source === "mutation" && current.statementId) void this.session.retryMutation(current.statementId);
+        else if (current.statementId) this.frame?.view.queryManager.invalidate([current.statementId]);
+        else this.session.retryQueries();
+      });
+      return { el, update: (error) => {
+        current = error;
+        const message = (error.source === "mutation" ? "Mutation" : "Query") +
+          (error.statementId ? " " + error.statementId : "") + " failed. " + error.message;
+        setText(label, message);
+        attr(retry.buttonEl, "aria-label", "Retry " + error.source + (error.statementId ? " " + error.statementId : ""));
+        retry.buttonEl.hidden = error.code === "query-cycle";
+        retry.setDisabled(!!this.frame?.view.isStreaming);
+      } };
+    });
+
+    const renderer = this;
+    this.host = {
+      app: options.app,
+      owner: options.owner,
+      sourcePath: options.sourcePath,
+      document: container.ownerDocument,
+      get view(): RendererView { return renderer.frame!.view; },
+      create: (element) => createNode(this.host, element),
+    };
+    this.root = new KeyedList(this.content, (element) =>
+      JSON.stringify([element.typeName, element.componentId ?? element.statementId ?? "root"]), (element) => {
+      const node = this.host.create(element);
+      return { el: node.el, update: (element) => node.render(element, noScope), dispose: () => node.dispose() };
+    });
+    this.session = new ProgramSession({
+      ...options,
+      callbacks: () => ({
+        ...options.callbacks?.(),
+        onError: (errors) => {
+          this.showDiagnostics(errors);
+          options.callbacks?.().onError?.(errors);
+        },
+      }),
+      draw: (frame) => this.draw(frame),
+    });
+  }
+
+  replace(source: string, streaming = false) { this.session.replace(source, streaming); }
+  push(chunk: string) { this.session.push(chunk); }
+  end() { this.session.end(); }
+  reset() { this.session.reset(); }
+  get state() { return this.session.state; }
+
+  announce(message: string) {
+    this.externalStatus = message;
+    this.updateStatus();
+  }
+
+  dispose() {
+    this.session.dispose();
+    this.root.dispose();
+    this.diagnosticItems.dispose();
+    this.failureItems.dispose();
+    this.mount.remove();
+  }
+
+  private showDiagnostics(errors: OpenUIError[]) {
+    this.diagnostic.hidden = errors.length === 0;
+    setText(this.summary, errors.length + (errors.length === 1 ? " OpenUI diagnostic" : " OpenUI diagnostics"));
+    this.diagnosticItems.update(errors);
+  }
+
+  private updateStatus() {
+    const frame = this.frame;
+    const message = this.externalStatus || (frame?.view.isStreaming ? "Rendering OpenUI…" :
+      frame?.tree.isQueryLoading ? "Loading data…" : "");
+    setText(this.status, message);
+  }
+
+  private draw(frame: ProgramFrame) {
+    const active = this.host.document.activeElement;
+    const focus = active instanceof HTMLElement && this.content.contains(active) ? active : null;
+    const selection = focus instanceof HTMLTextAreaElement || focus instanceof HTMLInputElement
+      ? [focus.selectionStart, focus.selectionEnd, focus.selectionDirection] as const : undefined;
+    this.frame = frame;
+    const { tree, view } = frame;
+    this.root.update(tree.root ? [tree.root] : []);
+    const errors = view.queryManager.getSnapshot().__openui_errors;
+    this.failureItems.update(errors.filter(({ source }) => source === "query" || source === "mutation"));
+    this.failures.hidden = !this.failures.childElementCount;
+    attr(this.content, "aria-busy", view.isStreaming || tree.isQueryLoading ? "true" : null);
+    if (focus?.isConnected && this.host.document.activeElement !== focus && !focus.closest("[hidden]")) {
+      focus.focus({ preventScroll: true });
+      if ((focus instanceof HTMLInputElement || focus instanceof HTMLTextAreaElement) &&
+        selection && selection[0] !== null && selection[1] !== null) {
+        focus.setSelectionRange(selection[0], selection[1], selection[2] ?? undefined);
+      }
+    }
+    this.updateStatus();
+  }
+}
+
+function errorKey(error: OpenUIError) {
+  return JSON.stringify([error.source, error.code, error.statementId, error.path, error.component]);
+}

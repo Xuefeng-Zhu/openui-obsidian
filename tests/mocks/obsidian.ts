@@ -106,6 +106,7 @@ export class Vault extends Events {
   getMarkdownFiles() { return this.getFiles().filter((file) => file.extension === "md"); }
   getAbstractFileByPath(path: string) { return this.files.get(path)?.file ?? null; }
   getFileByPath(path: string) { return this.getAbstractFileByPath(path); }
+  getResourcePath(file: TFile) { return "app://vault/" + encodeURI(file.path); }
   async create(path: string, content: string) {
     if (this.files.has(path)) throw new Error("File already exists");
     const file = new TFile(path);
@@ -140,6 +141,12 @@ export class Vault extends Events {
 }
 
 export class MetadataCache extends Events {
+  constructor(private readonly vault: Vault = new Vault()) { super(); }
+  getFirstLinkpathDest(linkpath: string, sourcePath: string) {
+    const folder = sourcePath.slice(0, sourcePath.lastIndexOf("/") + 1);
+    return this.vault.getFileByPath(linkpath) ?? this.vault.getFileByPath(folder + linkpath) ??
+      this.vault.getFiles().find((file) => file.basename === linkpath || file.name === linkpath) ?? null;
+  }
   private readonly cache = new WeakMap<TFile, { frontmatter?: Record<string, unknown> }>();
   getFileCache(file: TFile) { return this.cache.get(file) ?? null; }
   setFileCache(file: TFile, cache: { frontmatter?: Record<string, unknown> }) {
@@ -164,7 +171,7 @@ export class FileManager {
 
 export class App {
   vault = new Vault();
-  metadataCache = new MetadataCache();
+  metadataCache = new MetadataCache(this.vault);
   fileManager = new FileManager(this);
   workspace = new Workspace(this);
 }

@@ -1,0 +1,207 @@
+import { Component, MarkdownRenderer, type App } from "obsidian";
+import { isElementNode, type ElementNode, type ParsedRule } from "@openuidev/lang-core";
+import type { RendererView } from "@openuidev/lang-core/runtime";
+
+export type Props = Record<string, unknown>;
+export const text = (value: unknown): string =>
+  typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : "";
+export const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+export const record = (value: unknown): Props =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Props : {};
+export const elements = (value: unknown): ElementNode[] => array(value).filter(isElementNode);
+export const number = (value: unknown, fallback = 0): number =>
+  typeof value === "number" && Number.isFinite(value) ? value : fallback;
+export const enumValue = (value: unknown, choices: readonly string[], fallback: string) =>
+  typeof value === "string" && choices.includes(value) ? value : fallback;
+
+export function setText(el: HTMLElement, value: unknown) {
+  const next = text(value);
+  if (el.textContent !== next) el.textContent = next;
+}
+
+export function attr(el: Element, name: string, value: string | null) {
+  if (value === null) {
+    if (el.hasAttribute(name)) el.removeAttribute(name);
+  } else if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+}
+
+export function webUrl(value: unknown, link = false): string | null {
+  try {
+    const url = new URL(text(value));
+    if (url.protocol === "https:" || url.protocol === "http:" || (link && url.protocol === "mailto:")) {
+      return url.href;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export interface FieldValidation {
+  rules: ParsedRule[];
+  getValue(): unknown;
+  showError(error: string | undefined): void;
+  focus(): void;
+}
+export interface FormScope {
+  name: string;
+  fields: Set<FieldValidation>;
+}
+export interface FieldLabel {
+  id: string;
+  text: string;
+  hintId: string;
+  controlId?: string;
+}
+export interface Scope {
+  form?: FormScope;
+  label?: FieldLabel;
+  tab?: { trigger: string; active: boolean };
+}
+export const noScope: Scope = {};
+
+export interface Item<T> {
+  el: HTMLElement;
+  update(value: T): void;
+  dispose?(): void;
+}
+
+export class KeyedList<T> {
+  private entries = new Map<string, Item<T>>();
+
+  constructor(
+    private readonly host: HTMLElement,
+    private readonly key: (value: T, index: number) => string,
+    private readonly mount: (value: T) => Item<T>,
+  ) {}
+
+  update(values: readonly T[]) {
+    const duplicates = new Map<string, number>();
+    const entries = new Map<string, Item<T>>();
+    for (const [index, value] of values.entries()) {
+      const key = this.key(value, index);
+      const occurrence = duplicates.get(key) ?? 0;
+      duplicates.set(key, occurrence + 1);
+      const id = JSON.stringify([key, occurrence]);
+      const item = this.entries.get(id) ?? this.mount(value);
+      item.update(value);
+      entries.set(id, item);
+    }
+
+    for (const [id, item] of this.entries) {
+      if (entries.has(id)) continue;
+      item.dispose?.();
+      item.el.remove();
+    }
+
+    let cursor = this.host.firstElementChild;
+    for (const { el } of entries.values()) {
+      if (cursor === el) cursor = cursor.nextElementSibling;
+      else this.host.insertBefore(el, cursor);
+    }
+    this.entries = entries;
+  }
+
+  dispose() { this.update([]); }
+}
+
+export type Builder = (node: DomNode) => (props: Props, scope: Scope) => void;
+
+export interface DomHost {
+  app: App;
+  sourcePath: string;
+  owner: Component;
+  document: Document;
+  view: RendererView;
+  create(element: ElementNode): DomNode;
+}
+
+interface SlotEntry { element: ElementNode | string; scope: Scope }
+
+export class DomNode {
+  readonly el: HTMLElement;
+  private readonly update: ReturnType<Builder>;
+  private readonly slots = new Map<HTMLElement, KeyedList<SlotEntry>>();
+  private readonly cleaners: (() => void)[] = [];
+
+  constructor(readonly host: DomHost, element: ElementNode, builder: Builder) {
+    this.el = host.document.createElement("div");
+    this.el.classList.add("openui-node");
+    this.el.dataset.component = element.typeName;
+    if (element.statementId) this.el.dataset.statement = element.statementId;
+    if (element.componentId) this.el.dataset.componentId = element.componentId;
+    this.update = builder(this);
+  }
+
+  render(element: ElementNode, scope: Scope) { this.update(element.props, scope); }
+  cleanup(callback: () => void) { this.cleaners.push(callback); }
+
+  slot(parent: HTMLElement, value: unknown, scope: Scope) {
+    let list = this.slots.get(parent);
+    if (!list) {
+      list = new KeyedList(parent,
+        ({ element }, index) => typeof element === "string" ? "text:" + index :
+          JSON.stringify([element.typeName, element.componentId ?? element.statementId ?? index]),
+        ({ element }) => {
+          if (typeof element === "string") {
+            const el = parent.ownerDocument.createElement("span");
+            return { el, update: ({ element }) => setText(el, element) };
+          }
+          const child = this.host.create(element);
+          return {
+            el: child.el,
+            update: ({ element, scope }) => child.render(element as ElementNode, scope),
+            dispose: () => child.dispose(),
+          };
+        },
+      );
+      this.slots.set(parent, list);
+    }
+    const values = Array.isArray(value) ? value.flat(Infinity) : [value];
+    list.update(values.flatMap((element): SlotEntry[] => {
+      if (isElementNode(element)) return [{ element, scope }];
+      if (typeof element === "string" || typeof element === "number" || typeof element === "boolean") {
+        return [{ element: text(element), scope }];
+      }
+      // The parser omits unresolved array references. Null and pending values have no DOM node.
+      return [];
+    }));
+  }
+
+  disposeSlot(parent: HTMLElement) {
+    this.slots.get(parent)?.dispose();
+    this.slots.delete(parent);
+  }
+
+  markdown(parent: HTMLElement) {
+    let source: string | undefined;
+    let owner: Component | undefined;
+    const retire = () => {
+      if (owner) this.host.owner.removeChild(owner);
+      owner = undefined;
+    };
+    this.cleanup(retire);
+    return (value: unknown) => {
+      const next = text(value);
+      if (source === next) return;
+      source = next;
+      retire();
+      const content = parent.ownerDocument.createElement("div");
+      parent.replaceChildren(content);
+      if (!next) return;
+      // Work on a new container so a late Markdown render cannot overwrite a newer chunk.
+      owner = this.host.owner.addChild(new Component());
+      void MarkdownRenderer.render(this.host.app, next, content, this.host.sourcePath, owner)
+        .catch(() => setText(content, next));
+    };
+  }
+
+  dispose() {
+    for (const slot of this.slots.values()) slot.dispose();
+    this.slots.clear();
+    for (const cleanup of this.cleaners) cleanup();
+  }
+}
+
+let nextId = 0;
+export function domId() { return "openui-" + ++nextId; }

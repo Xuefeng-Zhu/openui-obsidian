@@ -1,0 +1,78 @@
+import { ButtonComponent, setIcon } from "obsidian";
+import { ACTION_STEPS, isElementNode, type ActionPlan } from "@openuidev/lang-core";
+import { validate } from "@openuidev/lang-core";
+import { attr, enumValue, setText, text, type Builder, type DomNode, type Scope } from "./dom";
+
+export function actionPlan(value: unknown): ActionPlan | undefined {
+  if (value && typeof value === "object" && "steps" in value && Array.isArray(value.steps)) return value as ActionPlan;
+  return undefined;
+}
+
+function validateForm(scope: Scope): boolean {
+  let invalid;
+  for (const field of scope.form?.fields ?? []) {
+    const error = validate(field.getValue(), field.rules);
+    field.showError(error);
+    if (error && !invalid) invalid = field;
+  }
+  invalid?.focus();
+  return !invalid;
+}
+
+export function onAction(node: DomNode, button: ButtonComponent) {
+  let activate = () => {};
+  button.onClick(() => activate());
+  return (label: string, scope: Scope, action?: unknown, primary = false) => {
+    button.setDisabled(node.host.view.isStreaming);
+    activate = () => {
+      const plan = actionPlan(action);
+      // A plain list of actions is data. It must never be executed as a plan.
+      if (node.host.view.isStreaming || (action != null && !plan)) return;
+      const submits = !plan || plan.steps.some((step) => step.type === ACTION_STEPS.ToAssistant ||
+        step.type === "custom_action" || (step.type === ACTION_STEPS.Run && step.refType === "mutation"));
+      if (primary && submits && !validateForm(scope)) return;
+      void node.host.view.triggerAction(label, scope.form?.name, plan);
+    };
+  };
+}
+
+export const button: Builder = (node) => {
+  const component = new ButtonComponent(node.el);
+  component.buttonEl.type = "button";
+  const iconOnly = node.el.dataset.component === "IconButton";
+  const click = onAction(node, component);
+  let lastIcon = "";
+  return (props, scope) => {
+    const label = text(iconOnly ? props.name : props.label);
+    const variant = enumValue(props.variant, ["primary", "secondary", "tertiary"], "primary");
+    const el = component.buttonEl;
+    el.dataset.variant = variant;
+    el.classList.toggle("mod-cta", variant === "primary");
+    el.classList.toggle("mod-warning", props.type === "destructive");
+    el.dataset.size = text(props.size) || "medium";
+    if (iconOnly) {
+      const icon = isElementNode(props.icon) ? text(props.icon.props.name) : "";
+      attr(el, "aria-label", label || "Action");
+      attr(el, "title", label || null);
+      el.dataset.shape = text(props.shape);
+      if (icon !== lastIcon) {
+        el.empty();
+        if (icon) setIcon(el, icon);
+        else setText(el, label);
+        lastIcon = icon;
+      } else if (!icon) setText(el, label);
+    } else setText(el, label);
+    click(label, scope, props.action, variant === "primary");
+  };
+};
+
+export const followUp: Builder = (node) => {
+  const btn = new ButtonComponent(node.el);
+  btn.buttonEl.type = "button";
+  const click = onAction(node, btn);
+  return (props, scope) => {
+    const label = text(props.text);
+    setText(btn.buttonEl, label);
+    click(label, scope);
+  };
+};
