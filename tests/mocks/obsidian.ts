@@ -23,7 +23,7 @@ function createElement<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-Object.assign(HTMLElement.prototype, {
+if (typeof HTMLElement !== "undefined") Object.assign(HTMLElement.prototype, {
   createEl: createElement,
   createDiv(this: HTMLElement, options?: Options, callback?: (el: HTMLDivElement) => void) {
     return createElement.call(this, "div", options, callback as (el: HTMLElement) => void);
