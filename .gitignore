@@ -1,0 +1,8 @@
+node_modules/
+dist/
+main.js
+run*.out
+*.mp4
+*.webm
+videos/
+.env
