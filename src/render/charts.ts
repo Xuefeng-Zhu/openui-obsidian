@@ -250,6 +250,25 @@ export const chart: Builder = (node) => {
   svg.setAttribute("role", "img");
   figure.append(svg);
   const legend = figure.createEl("figcaption", { cls: "openui-chart-legend" });
+  const details = node.el.createEl("details", { cls: "openui-chart-data" });
+  details.createEl("summary", { text: "Chart data" });
+  const table = details.createDiv("openui-table-scroll").createEl("table", { cls: "openui-table" });
+  let headings: string[] = [];
+  let rows: string[][] = [];
+  let dirty = true;
+  const showData = () => {
+    if (!details.open || !dirty) return;
+    dirty = false;
+    table.empty();
+    const head = table.createEl("thead").createEl("tr");
+    headings.forEach((heading) => head.createEl("th", { text: heading, attr: { scope: "col" } }));
+    const body = table.createEl("tbody");
+    for (const values of rows) {
+      const tr = body.createEl("tr");
+      values.forEach((value) => tr.createEl("td", { text: value }));
+    }
+  };
+  details.addEventListener("toggle", showData);
   const component = node.el.dataset.component!;
   let previous = "";
   let retained = new Map<string, SVGElement>();
@@ -268,6 +287,25 @@ export const chart: Builder = (node) => {
       ? elements(props.datasets).map(({ props }) => text(props.name) + ": " + elements(props.points)
         .map(({ props }) => "(" + text(props.x) + ", " + text(props.y) + ")").join(", ")).join("; ")
       : series.map(({ name, values }) => name + ": " + values.join(", ")).join("; ");
+    if (component === "ScatterChart") {
+      headings = ["Series", text(props.xLabel) || "X", text(props.yLabel) || "Y", "Size"];
+      rows = elements(props.datasets).flatMap(({ props }) => elements(props.points)
+        .map((point) => [text(props.name), text(point.props.x), text(point.props.y), text(point.props.z)]));
+    } else if (oneDimensional) {
+      headings = ["Category", "Value"];
+      const values = array(props.values);
+      rows = values.map((value, index) => [labels[index] || String(index + 1), text(value)]);
+    } else {
+      headings = [text(props.xLabel) || "Category", ...labels];
+      const categories = array(props.labels);
+      const count = Math.max(categories.length, ...series.map(({ values }) => values.length));
+      rows = Array.from({ length: count }, (_, index) => [
+        text(categories[index]) || String(index + 1), ...series.map(({ values }) => text(values[index])),
+      ]);
+    }
+    dirty = true;
+    details.hidden = !rows.length;
+    showData();
     attr(svg, "viewBox", "0 0 " + WIDTH + " " + height);
     attr(svg, "aria-label", component.replace(/([a-z])([A-Z])/g, "$1 $2") + (data ? ". " + data : ""));
     const marks = oneDimensional ? composition(component, props, height)

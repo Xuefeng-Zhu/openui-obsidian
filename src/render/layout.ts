@@ -148,7 +148,9 @@ export const accordion: Builder = (node) => {
     node.slot(contents, props.items, scope);
     const count = contents.children.length;
     if (!interacted && count > previousCount) {
-      const target = contents.children[previousCount ? count - 1 : 0]?.firstElementChild;
+      const kept = [...contents.children].find((item) => item.firstElementChild?.hasAttribute("open"));
+      const target = (previousCount && !node.host.view.isStreaming && kept
+        ? kept : contents.children[previousCount ? count - 1 : 0])?.firstElementChild;
       for (const item of contents.children) {
         const details = item.firstElementChild;
         if (details instanceof HTMLDetailsElement) details.open = details === target;
@@ -163,6 +165,7 @@ export const accordionItem: Builder = (node) => {
   const summary = el.createEl("summary");
   const contents = el.createDiv("openui-accordion-content");
   return (props, scope) => {
+    attr(el, "data-value", text(props.value) || null);
     setText(summary, props.trigger ?? props.label);
     node.slot(contents, props.content, scope);
   };

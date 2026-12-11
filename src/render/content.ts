@@ -357,11 +357,27 @@ export const cardItem: Builder = (node) => {
   const header = card.createDiv("openui-card-top");
   const body = card.createDiv("openui-card-body");
   const footer = card.createDiv("openui-card-footer");
+  const select = new ButtonComponent(card);
+  select.buttonEl.type = "button";
+  select.buttonEl.classList.add("openui-card-select");
+  const activate = onAction(node, select);
+  card.onclick = (event) => {
+    if (!select.buttonEl.hidden && event.target instanceof Element &&
+      !event.target.closest("button, a, input, select, textarea, summary, [contenteditable]")) {
+      select.buttonEl.click();
+    }
+  };
   return (props, scope) => {
-    if (props.id != null) node.el.dataset.itemId = text(props.id);
-    else delete node.el.dataset.itemId;
-    card.dataset.variant = text(props.bgColor) === "gray" ? "sunk" : "card";
+    const selection = scope.cardActions?.get(props);
+    select.buttonEl.hidden = !selection;
+    setText(select.buttonEl, selection ? "Select " + selection.label : "");
+    activate(selection?.label ?? "", scope, selection?.action);
+    if (!selection) select.setDisabled(true);
+    card.classList.toggle("openui-card-clickable", !!selection && !node.host.view.isStreaming);
+    attr(node.el, "data-item-id", text(props.id) || null);
+    attr(card, "data-variant", props.bgColor === "gray" ? "sunk" : "card");
     updateImage(node, image, props.bgImageSrc, props.bgImageAlt);
+    attr(card, "data-image", image.hasAttribute("src") ? "true" : null);
     node.slot(header, [props.header, props.title, props.lhs, props.top, props.tag], scope);
     node.slot(body, props.body, scope);
     const extra = record(props.footer);
@@ -372,54 +388,57 @@ export const cardItem: Builder = (node) => {
   };
 };
 
+function cardAction(action: unknown, props: Props, index: number) {
+  const media = record(record(props.lhs ?? props.top ?? props.header).props);
+  const title = text(props.title) || text(record(record(props.title).props).text) || text(media.title ?? media.value);
+  const body = record(record(props.body).props);
+  const label = title || text(body.value) || text(props.id) || "item " + (index + 1);
+  const plan = actionPlan(action);
+  if (!plan) return { label, action };
+  const context = "Selected item: " + JSON.stringify({
+    itemIndex: index, itemId: props.id, itemTitle: title || undefined,
+    itemSubtitle: media.subtitle ?? media.subtext, itemValue: record(record(props.rhs).props).value,
+    itemMetricValue: record(record(props.bottom).props).value,
+    itemBody: typeof props.body === "string" ? props.body : body.value,
+    itemBodySubtext: body.subtext, itemTag: record(record(props.tag).props).text,
+    itemBgColor: props.bgColor, itemBgImageSrc: props.bgImageSrc, itemBgImageAlt: props.bgImageAlt,
+  });
+  return { label, action: { steps: plan.steps.map((step) => {
+    if (step.type !== ACTION_STEPS.ToAssistant) return step;
+    const previous = typeof step.context === "string" ? step.context : JSON.stringify(step.context);
+    return { ...step, context: previous ? previous + "\n" + context : context };
+  }) } };
+}
+
 export const cardBlock: Builder = (node) => {
   const grid = node.el.createDiv("openui-card-grid");
   const scroller = node.el.createDiv("openui-card-carousel");
   const makeCarousel = carousel(node, scroller);
-  const buttons = node.el.createDiv("openui-card-actions");
-  let scope: Scope = {};
-  let action: unknown;
-  const list = new KeyedList(buttons,
-    (item: { id: string; title: string; index: number }) => item.id || String(item.index),
-    () => {
-      const el = buttons.ownerDocument.createElement("div");
-      const component = new ButtonComponent(el);
-      component.buttonEl.type = "button";
-      const click = onAction(node, component);
-      return {
-        el,
-        update({ title, id, index }) {
-          const label = title ? "Select " + title : "Select item " + (index + 1);
-          setText(component.buttonEl, label);
-          const plan = actionPlan(action);
-          let contextual = action;
-          if (plan) contextual = {
-            steps: plan.steps.map((step) => step.type === ACTION_STEPS.ToAssistant
-              ? { ...step, context: "Selected item: " + JSON.stringify({ itemIndex: index, itemId: id || undefined, itemTitle: title || undefined }) +
-                  (step.context == null ? "" : "\n" + (typeof step.context === "string" ? step.context : JSON.stringify(step.context))) }
-              : step),
-          };
-          click(label, scope, contextual);
-        },
-      };
+  return (props, parent) => {
+    const cardActions = new Map<Props, ReturnType<typeof cardAction>>();
+    const items = elements(props.items).map((item, index) => {
+      if (props.action == null) return item;
+      const viewProps = { ...item.props };
+      cardActions.set(viewProps, cardAction(props.action, viewProps, index));
+      return { ...item, props: viewProps };
     });
-  node.cleanup(() => list.dispose());
-  return (props, currentScope) => {
-    scope = currentScope;
-    action = props.action;
-    const items = elements(props.items);
     const scrolling = props.layout === "carousel";
     grid.hidden = scrolling;
     scroller.hidden = !scrolling;
-    grid.dataset.responsive = String(props.responsive !== false);
-    grid.dataset.gap = enumValue(props.gap, ["none", "xs", "s", "m", "l", "xl", "2xl"], "m");
+    const gap = props.gap;
+    const spacing = enumValue(gap, ["none", "xs", "s", "m", "l", "xl", "2xl"], "");
+    const length = typeof gap === "number" ? Math.max(0, gap) + "px" : spacing ? "" : text(gap);
+    for (const element of [grid, scroller]) {
+      attr(element, "data-responsive", String(props.responsive !== false));
+      attr(element, "data-gap", spacing || null);
+      if (element.style.gap !== length) {
+        element.style.removeProperty("gap");
+        if (length) element.style.gap = length;
+      }
+    }
+    const scope = { ...parent, cardActions };
     node.slot(grid, scrolling ? [] : items, scope);
     makeCarousel(scrolling ? items : [], scope);
-    list.update(action == null ? [] : items.map(({ props }, index) => ({
-      id: text(props.id),
-      title: text(props.title) || text(record(record(props.header).props).title),
-      index,
-    })));
   };
 };
 

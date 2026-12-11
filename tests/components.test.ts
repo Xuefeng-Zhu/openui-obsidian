@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { DefaultComponent } from "../src/core/library";
 import { mountRenderer } from "./render-helper";
 
@@ -148,6 +148,51 @@ switches = SwitchGroup("prefs", [SwitchItem("Reminder", "Daily", "reminder")], "
       expect(el.querySelector('[data-statement="banner"] [data-layout="banner"] .openui-strong')).toBeNull();
       expect(el.querySelector('[data-component="Carousel"][data-variant="sunk"]')).not.toBeNull();
       expect(el.querySelector('[data-component="SwitchGroup"] .openui-field[data-variant="card"]')).not.toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("honors card gap and responsiveness and attaches the selected card context", () => {
+    const onAction = vi.fn();
+    const { el, renderer, dispose } = mountRenderer({ callbacks: () => ({ onAction }) });
+    try {
+      renderer.replace(`root = Stack([overview, context])
+overview = OverviewCardBlock([OverviewCardItem("north", Text("text", "North", "Region"), MetricIndicatorInline("42"))],
+  "grid", false, @ToAssistant("Explain", "Report"), 12)
+context = ContextCardBlock([ContextCardItem("south", "South", "Region details")],
+  "carousel", true, @ToAssistant("Explain"), "1rem")`);
+      const grid = el.querySelector<HTMLElement>('[data-statement="overview"] .openui-card-grid')!;
+      const carousel = el.querySelector<HTMLElement>('[data-statement="context"] .openui-card-carousel')!;
+      expect(grid.dataset.responsive).toBe("false");
+      expect(grid.style.gap).toBe("12px");
+      expect(carousel.style.gap).toBe("1rem");
+      grid.querySelector("article")!.click();
+      const message = onAction.mock.calls[0]?.[0].params.context as string;
+      expect(message).toMatch(/^Report\nSelected item: /);
+      expect(JSON.parse(message.slice(message.indexOf("{")))).toMatchObject({
+        itemIndex: 0, itemId: "north", itemTitle: "North", itemSubtitle: "Region", itemMetricValue: "42",
+      });
+      carousel.querySelector<HTMLButtonElement>(".openui-card-select")!.click();
+      expect(onAction.mock.calls[1]?.[0].params.context).toContain('"itemBody":"Region details"');
+    } finally {
+      dispose();
+    }
+  });
+
+  it("paginates long tables and exposes chart values without color", () => {
+    const { el, renderer, dispose } = mountRenderer();
+    try {
+      const values = Array.from({ length: 12 }, (_, index) => index + 1);
+      renderer.replace(`root = Stack([Table([Col("Numbers", ${JSON.stringify(values)})]), BarChart(${series})])`);
+      const table = el.querySelector("table")!;
+      expect(table.querySelectorAll("tbody tr")).toHaveLength(10);
+      el.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.click();
+      expect([...table.querySelectorAll("tbody tr")].map((row) => row.textContent)).toEqual(["11", "12"]);
+      const details = el.querySelector<HTMLDetailsElement>(".openui-chart-data")!;
+      details.open = true;
+      details.dispatchEvent(new Event("toggle"));
+      expect([...details.querySelectorAll("tr")].map((row) => row.textContent)).toEqual(["CategoryOrders", "Mon2", "Tue4"]);
     } finally {
       dispose();
     }

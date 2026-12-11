@@ -22,6 +22,17 @@ function tableElements(host: HTMLElement) {
 
 export const table: Builder = (node) => {
   const { columns, body } = tableElements(node.el);
+  const navigation = node.el.createDiv("openui-table-pages");
+  const previous = new ButtonComponent(navigation).setIcon("chevron-left").buttonEl;
+  const status = navigation.createSpan({ attr: { "aria-live": "polite" } });
+  const next = new ButtonComponent(navigation).setIcon("chevron-right").buttonEl;
+  previous.type = next.type = "button";
+  attr(previous, "aria-label", "Previous page");
+  attr(next, "aria-label", "Next page");
+  const pageSize = 10;
+  let page = 0;
+  let rowCount = 0;
+  let data: unknown[][] = [];
   let col: Column[] = [];
   let scope: Scope = {};
   const rows = new KeyedList(body, (row: TableRow) => row.id, () => {
@@ -37,6 +48,23 @@ export const table: Builder = (node) => {
       cells.update(col.map((column, index) => ({ column, value: row.values[index] })));
     }, dispose: () => cells.dispose() };
   });
+  const showPage = () => {
+    const pageCount = Math.ceil(rowCount / pageSize);
+    page = Math.max(0, Math.min(page, pageCount - 1));
+    const start = page * pageSize;
+    rows.update(Array.from({ length: Math.min(pageSize, rowCount - start) }, (_, offset) => {
+      const index = start + offset;
+      return { id: String(index), values: data.map((column) => column[index]) };
+    }));
+    navigation.hidden = pageCount <= 1;
+    previous.disabled = page === 0;
+    next.disabled = page >= pageCount - 1;
+    setText(status, pageCount > 1 ? (page + 1) + " / " + pageCount : "");
+    if (next.disabled && node.host.document.activeElement === next && !previous.disabled) previous.focus();
+    if (previous.disabled && node.host.document.activeElement === previous && !next.disabled) next.focus();
+  };
+  previous.onclick = () => { page--; showPage(); };
+  next.onclick = () => { page++; showPage(); };
   node.cleanup(() => { columns.dispose(); rows.dispose(); });
   return (props, currentScope) => {
     scope = currentScope;
@@ -45,11 +73,9 @@ export const table: Builder = (node) => {
       key: componentId ?? String(index), label: text(props.label), type: text(props.type), options: [], width: null,
     }));
     columns.update(col);
-    const data = values.map(({ props }) => array(props.data));
-    const rowCount = data.reduce((max, values) => Math.max(max, values.length), 0);
-    rows.update(Array.from({ length: rowCount }, (_, index) => ({
-      id: String(index), values: data.map((column) => column[index]),
-    })));
+    data = values.map(({ props }) => array(props.data));
+    rowCount = data.reduce((max, values) => Math.max(max, values.length), 0);
+    showPage();
   };
 };
 

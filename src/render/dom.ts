@@ -85,6 +85,7 @@ export interface Scope {
   form?: FormScope;
   label?: FieldLabel;
   tab?: { trigger: string; active: boolean };
+  cardActions?: ReadonlyMap<Props, { label: string; action: unknown }>;
 }
 export const noScope: Scope = {};
 
@@ -168,8 +169,13 @@ export class DomNode {
     let list = this.slots.get(parent);
     if (!list) {
       list = new KeyedList(parent,
-        ({ element }, index) => typeof element === "string" ? "text:" + index :
-          JSON.stringify([element.typeName, element.componentId ?? element.statementId ?? index]),
+        ({ element }, index) => {
+          if (typeof element === "string") return "text:" + index;
+          const { typeName, props, componentId, statementId } = element;
+          const key = typeName === "AccordionItem" ? text(props.value) :
+            typeName.endsWith("CardItem") ? text(props.id) : "";
+          return JSON.stringify([typeName, key || componentId || statementId || index]);
+        },
         ({ element }) => {
           if (typeof element === "string") {
             const el = parent.ownerDocument.createElement("span");
