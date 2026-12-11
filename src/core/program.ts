@@ -27,6 +27,7 @@ export interface ProgramFrame {
 
 export interface ProgramOptions extends Omit<RendererOptions, "library"> {
   library?: Library;
+  distinguishToolKinds?: boolean;
   draw(frame: ProgramFrame): void;
 }
 
@@ -39,9 +40,11 @@ export class ProgramSession {
   private queued = false;
   private mounted = false;
   private disposed = false;
-  private useInitialState = true;
+  private initialState: ProgramOptions["initialState"];
+  private readonly configuredManagers = new WeakSet<RendererView["queryManager"]>();
 
   constructor(private readonly options: ProgramOptions) {
+    this.initialState = options.initialState;
     this.runtime = this.createRuntime();
     this.unsubscribe = this.runtime.subscribe(() => this.schedule());
   }
@@ -57,6 +60,20 @@ export class ProgramSession {
   get state() { return this.frame?.view.store.getSnapshot() ?? {}; }
   get parseResult() { return this.runtime.getParseResult(); }
 
+  setLibrary(library: Library) {
+    if (this.disposed || this.options.library === library) return;
+    if (this.frame) {
+      const state = this.state;
+      this.initialState = () => state;
+    }
+    this.options.library = library;
+    this.restart();
+  }
+
+  invalidateQueries() {
+    if (!this.streaming) this.frame?.view.queryManager.invalidate();
+  }
+
   retryQueries() {
     if (!this.streaming) this.runtime.retry();
   }
@@ -71,8 +88,12 @@ export class ProgramSession {
 
   reset() {
     if (this.disposed) return;
+    this.initialState = undefined;
+    this.restart();
+  }
+
+  private restart() {
     this.release();
-    this.useInitialState = false;
     this.runtime = this.createRuntime();
     this.unsubscribe = this.runtime.subscribe(() => this.schedule());
     this.render();
@@ -87,7 +108,7 @@ export class ProgramSession {
   private createRuntime() {
     return createRendererRuntime({
       library: this.options.library ?? defaultLibrary,
-      initialState: () => this.useInitialState ? this.options.initialState?.() : undefined,
+      initialState: () => this.initialState?.(),
       toolProvider: this.options.toolProvider,
       callbacks: this.options.callbacks,
     });
@@ -111,10 +132,27 @@ export class ProgramSession {
     });
   }
 
+  private configureTools({ queryManager }: RendererView) {
+    if (!this.options.distinguishToolKinds || this.configuredManagers.has(queryManager)) return;
+    this.configuredManagers.add(queryManager);
+    // Lang Core uses one provider for both operations. Prefix the evaluated tool name
+    // in each entry point so even a computed Query name cannot resolve to a write.
+    const { evaluateStatements, registerMutations } = queryManager;
+    queryManager.evaluateStatements = (statements, context, options) => evaluateStatements(
+      statements.map((statement) => ({
+        ...statement,
+        toolAST: { k: "BinOp", op: "+", left: { k: "Str", v: "query:" }, right: statement.toolAST ?? { k: "Null" } },
+      })), context, options,
+    );
+    queryManager.registerMutations = (nodes) => registerMutations(nodes.map((node) => ({
+      ...node, toolName: "mutation:" + node.toolName,
+    })));
+  }
+
   private render() {
     if (this.disposed) return;
     this.queued = false;
-    this.runtime.render(this.source, this.streaming);
+    this.configureTools(this.runtime.render(this.source, this.streaming).view);
     if (this.mounted) this.runtime.commit();
     else {
       this.mounted = true;

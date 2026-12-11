@@ -7,6 +7,7 @@ import catalog from "./default-library/spec.json";
 
 export type ProgramLibrarySpec = LibrarySpec & { schema: LibraryJSONSchema };
 export const defaultLibrarySpec: ProgramLibrarySpec = catalog;
+export const defaultPromptOptions = catalog.promptOptions;
 export type DefaultComponent = keyof typeof catalog.components;
 
 type FunctionImplementation = (args: Record<string, unknown>) => unknown;

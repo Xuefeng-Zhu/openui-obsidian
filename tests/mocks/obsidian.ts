@@ -1,5 +1,5 @@
 import type {
-  Command, MarkdownPostProcessorContext, PluginManifest, RequestUrlParam,
+  CachedMetadata, Command, MarkdownPostProcessorContext, PluginManifest, RequestUrlParam,
   RequestUrlResponsePromise, ViewState,
 } from "obsidian";
 
@@ -127,7 +127,16 @@ export class Vault extends Events {
     Object.assign(file.stat, { mtime: Date.now(), size: content.length });
     this.trigger("modify", file);
   }
-  async append(file: TFile, content: string) { await this.modify(file, await this.read(file) + content); }
+  async process(file: TFile, transform: (content: string) => string) {
+    const entry = this.files.get(file.path);
+    if (!entry) throw new Error("File not found");
+    const content = transform(entry.content);
+    entry.content = content;
+    Object.assign(file.stat, { mtime: Date.now(), size: content.length });
+    this.trigger("modify", file);
+    return content;
+  }
+  async append(file: TFile, content: string) { await this.process(file, (source) => source + content); }
   async delete(file: TFile) { this.files.delete(file.path); this.trigger("delete", file); }
   async rename(file: TFile, path: string) {
     if (this.files.has(path)) throw new Error("File already exists");
@@ -140,6 +149,8 @@ export class Vault extends Events {
   }
 }
 
+type Metadata = Pick<CachedMetadata, "listItems"> & { frontmatter?: Record<string, unknown>; tags?: { tag: string }[] };
+
 export class MetadataCache extends Events {
   constructor(private readonly vault: Vault = new Vault()) { super(); }
   getFirstLinkpathDest(linkpath: string, sourcePath: string) {
@@ -147,9 +158,9 @@ export class MetadataCache extends Events {
     return this.vault.getFileByPath(linkpath) ?? this.vault.getFileByPath(folder + linkpath) ??
       this.vault.getFiles().find((file) => file.basename === linkpath || file.name === linkpath) ?? null;
   }
-  private readonly cache = new WeakMap<TFile, { frontmatter?: Record<string, unknown> }>();
+  private readonly cache = new WeakMap<TFile, Metadata>();
   getFileCache(file: TFile) { return this.cache.get(file) ?? null; }
-  setFileCache(file: TFile, cache: { frontmatter?: Record<string, unknown> }) {
+  setFileCache(file: TFile, cache: Metadata) {
     this.cache.set(file, cache);
     this.trigger("changed", file);
   }
@@ -165,7 +176,7 @@ export class FileManager {
     // JSON is a YAML subset and preserves nested metadata in the in-memory note.
     const yaml = Object.entries(frontmatter).map(([key, value]) => JSON.stringify(key) + ": " + JSON.stringify(value));
     await this.app.vault.modify(file, "---\n" + yaml.join("\n") + "\n---\n" + content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ""));
-    this.app.metadataCache.setFileCache(file, { frontmatter });
+    this.app.metadataCache.setFileCache(file, { ...this.app.metadataCache.getFileCache(file), frontmatter });
   }
 }
 
@@ -446,4 +457,30 @@ export class PluginSettingTab {
   readonly containerEl = document.createElement("div");
   constructor(readonly app: App, readonly plugin: Plugin) {}
   display() {}
+}
+
+export class Modal {
+  readonly containerEl = document.createElement("div");
+  readonly modalEl = this.containerEl.createDiv({ cls: "modal", attr: { role: "dialog" } });
+  readonly titleEl = this.modalEl.createDiv("modal-title");
+  readonly contentEl = this.modalEl.createDiv("modal-content");
+  constructor(readonly app: App) {}
+  setTitle(title: string) { this.titleEl.setText(title); return this; }
+  open() { document.body.append(this.containerEl); this.onOpen(); }
+  close() {
+    if (!this.containerEl.isConnected) return;
+    this.onClose();
+    this.containerEl.remove();
+  }
+  onOpen() {}
+  onClose() {}
+}
+
+export function normalizePath(path: string) { return path.normalize("NFC"); }
+
+export function getAllTags(cache: Metadata) {
+  const inline = cache.tags?.map(({ tag }) => tag) ?? [];
+  const field = cache.frontmatter?.tags;
+  const frontmatter = typeof field === "string" ? field.split(/[ ,]+/) : Array.isArray(field) ? field : [];
+  return [...inline, ...frontmatter.map((tag: string) => tag.startsWith("#") ? tag : "#" + tag)];
 }

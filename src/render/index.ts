@@ -1,7 +1,8 @@
 import { ButtonComponent, type App, type Component } from "obsidian";
-import type { ElementNode, OpenUIError } from "@openuidev/lang-core";
+import type { ElementNode, Library, OpenUIError } from "@openuidev/lang-core";
 import type { RendererView } from "@openuidev/lang-core/runtime";
 import { ProgramSession, type ProgramFrame, type ProgramOptions } from "../core/program";
+import type { OpenUILibrary } from "../core/extensions";
 import type { DefaultComponent } from "../core/library";
 import { button, followUp } from "./actions";
 import { chart, chartDatum } from "./charts";
@@ -46,9 +47,16 @@ function option(node: DomNode): ReturnType<Builder> {
   };
 }
 
-function createNode(host: DomHost, element: ElementNode) {
+function createNode(host: DomHost, element: ElementNode, library?: Library) {
   const name = element.typeName;
-  const builder = Object.prototype.hasOwnProperty.call(builders, name) ? builders[name as DefaultComponent] : option;
+  const builder = Object.hasOwn(builders, name) ? builders[name as DefaultComponent] : custom;
+  function custom(node: DomNode): ReturnType<Builder> {
+    const extension = (library as OpenUILibrary | undefined)?.components[name]?.component;
+    if (!extension) return option(node);
+    return (props, scope) => extension({
+      el: node.el, app: host.app, sourcePath: host.sourcePath, streaming: host.view.isStreaming,
+    }, props, (parent, value = props.children) => node.slot(parent, value, scope));
+  }
   return new DomNode(host, element, builder);
 }
 
@@ -129,7 +137,7 @@ export class OpenUIRenderer {
       sourcePath: options.sourcePath,
       document: container.ownerDocument,
       get view(): RendererView { return renderer.frame!.view; },
-      create: (element) => createNode(this.host, element),
+      create: (element) => createNode(this.host, element, this.options.library),
     };
     this.root = new KeyedList(this.content, (element) =>
       JSON.stringify([element.typeName, element.componentId ?? element.statementId ?? "root"]), (element) => {
@@ -153,6 +161,12 @@ export class OpenUIRenderer {
   push(chunk: string) { this.session.push(chunk); }
   end() { this.session.end(); }
   reset() { this.session.reset(); }
+  invalidateQueries() { this.session.invalidateQueries(); }
+  setLibrary(library: Library) {
+    if (this.options.library === library) return;
+    this.options.library = library;
+    this.session.setLibrary(library);
+  }
   get state() { return this.session.state; }
 
   announce(message: string) {

@@ -162,3 +162,88 @@ describe("OpenUI settings", () => {
     });
   });
 });
+
+describe("active library and vault tools", () => {
+  it("registers a component, typed action and query in mounted blocks and the system prompt", async () => {
+    const { plugin, process } = await loadPlugin();
+    const { z } = await import("zod/v4");
+    const el = container();
+    process(`root = Stack([panel, go])
+$label = "Live"
+panel = SamplePanel(data.name, [TextContent($label)])
+data = Query("sample_data", {name: "Vault data"}, {name: ""})
+go = Button("Run action", @SampleAction($label))`, el, context("Demo.md", 0));
+    const run = vi.fn(({ name }: { name: string }) => ({ name }));
+    const action = vi.fn();
+    const removeComponent = plugin.api.registerComponent("SamplePanel", {
+      props: z.object({ title: z.string(), children: z.array(z.unknown()) }),
+      description: "A native sample panel.",
+      render(ctx, props, children) {
+        const title = ctx.el.querySelector("h3") ?? ctx.el.createEl("h3");
+        title.setText(props.title ?? "");
+        children(ctx.el.querySelector("section") ?? ctx.el.createEl("section"));
+      },
+    });
+    const removeTool = plugin.api.registerTool("sample_data", {
+      schema: z.object({ name: z.string() }), output: z.object({ name: z.string() }),
+      kind: "query", description: "Sample tool for the active library.", run,
+    });
+    const removeAction = plugin.api.registerAction("SampleAction", action, {
+      schema: z.object({ label: z.string() }), description: "An action from an extension.",
+    });
+    expect(plugin.systemPrompt).toContain("SamplePanel(title: string");
+    expect(plugin.systemPrompt).toContain("SampleAction(label: string)");
+    expect(plugin.systemPrompt).toContain("sample_data(name: string)");
+    expect(plugin.systemPrompt).toContain("search_notes(query: string");
+    await vi.waitFor(() => expect(el.querySelector("h3")?.textContent).toBe("Vault data"));
+    expect(run).toHaveBeenCalledWith({ name: "Vault data" });
+    expect(el.querySelector("section")?.textContent).toBe("Live");
+    el.querySelector<HTMLButtonElement>('[data-statement="go"] button')!.click();
+    await flush();
+    expect(action).toHaveBeenCalledWith(expect.objectContaining({
+      type: "SampleAction", params: { label: "Live" },
+    }), expect.objectContaining({ sourcePath: "Demo.md", state: { $label: "Live" } }));
+
+    removeAction();
+    removeTool();
+    removeComponent();
+    expect(el.querySelector("h3")).toBeNull();
+    expect(plugin.systemPrompt).not.toMatch(/SampleAction|SamplePanel|sample_data/);
+    expect(el.querySelector(".openui-diagnostics")?.textContent).toContain("unknown-component");
+  });
+
+  it("blocks mutation tools invoked through Query, including computed names", async () => {
+    const { plugin, process, app } = await loadPlugin();
+    plugin.updateSettings({ confirmVaultWrites: false });
+    const el = container();
+    process(`root = Stack([TextContent(bad.path)])
+$tool = "create_note"
+bad = Query($tool, {path: "Unexpected.md", content: "oops"}, {path: ""})`, el, context("Demo.md", 0));
+    await vi.waitFor(() => expect(el.querySelector(".openui-failures")?.textContent).toContain("Query bad failed"));
+    expect(app.vault.getFileByPath("Unexpected.md")).toBeNull();
+  });
+
+  it("requires confirmation, reports cancellation, and refreshes queries on metadata changes", async () => {
+    const { process, app } = await loadPlugin();
+    const file = await app.vault.create("Demo.md", "Initial");
+    const el = container();
+    process(`root = Stack([TextContent(read.content), Button("Add text", @Run(append))])
+read = Query("read_note", {path: "Demo.md"}, {content: ""})
+append = Mutation("append_to_note", {path: "Demo.md", text: " updated"})`, el, context("Demo.md", 0));
+    await vi.waitFor(() => expect(el.textContent).toContain("Initial"));
+    const add = el.querySelector<HTMLButtonElement>('[data-component="Button"] button')!;
+    add.click();
+    const dialog = () => document.querySelector('[role="dialog"]');
+    expect(dialog()?.textContent).toContain("Demo.md");
+    [...dialog()!.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!.click();
+    await vi.waitFor(() => expect(el.textContent).toContain("Vault write cancelled"));
+    expect(await app.vault.read(file)).toBe("Initial");
+    add.click();
+    [...dialog()!.querySelectorAll("button")].find((button) => button.textContent === "Confirm write")!.click();
+    await vi.waitFor(async () => expect(await app.vault.read(file)).toBe("Initial updated"));
+    await app.vault.modify(file, "Updated elsewhere");
+    app.metadataCache.trigger("changed", file);
+    app.metadataCache.trigger("resolved");
+    await vi.waitFor(() => expect(el.textContent).toContain("Updated elsewhere"));
+  });
+});

@@ -3,10 +3,12 @@ import { BuiltinActionType, type ActionEvent } from "@openuidev/lang-core";
 import { OpenUIRenderer } from "./render";
 import { webUrl } from "./render/dom";
 import { BlockStateStore, sourceHash } from "./state";
+import { ExtensionRegistry } from "./core/extensions";
+import { ConfirmWriteModal } from "./modals";
+import { registerVaultTools } from "./vault-tools";
 import { loadSettings, OpenUISettingTab, type OpenUISettings } from "./settings";
 
 type BlockLocation = { path: string; key: string; docId: string };
-const noTools: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = Object.create(null);
 
 class OpenUIBlock extends MarkdownRenderChild {
   private renderer?: OpenUIRenderer;
@@ -26,12 +28,8 @@ class OpenUIBlock extends MarkdownRenderChild {
     const { key, path } = this.location;
     // Capture the stored state once. In-progress changes already live in this runtime.
     const initial = this.plugin.settings.persistState ? this.state.get(path, key) : undefined;
-    this.renderer = new OpenUIRenderer(this.containerEl, {
-      app: this.plugin.app,
-      sourcePath: path,
-      owner: this,
+    this.renderer = this.plugin.createRenderer(this.containerEl, this, path, {
       initialState: () => initial,
-      toolProvider: () => noTools,
       callbacks: () => ({
         onAction: (event) => this.action(event),
         onStateUpdate: (values) => { if (path && this.plugin.settings.persistState) this.state.set(path, key, values); },
@@ -52,29 +50,85 @@ class OpenUIBlock extends MarkdownRenderChild {
   }
 
   onunload() {
-    this.renderer?.dispose();
+    if (this.renderer) this.plugin.disposeRenderer(this.renderer);
     this.renderer = undefined;
     this.detach();
   }
 
   private action(action: ActionEvent) {
-    const event = new CustomEvent<ActionEvent>("openui-action", { detail: action, bubbles: true, cancelable: true });
-    if (!this.containerEl.dispatchEvent(event)) return;
-    if (action.type === BuiltinActionType.OpenUrl) {
-      const url = webUrl(action.params?.url, true);
-      if (url) this.containerEl.ownerDocument.defaultView?.open(url, "_blank", "noopener,noreferrer");
-    }
+    this.plugin.handleAction(this.containerEl, action, this.location.path, this.renderer?.state ?? {});
   }
 }
 
 export default class OpenUIPlugin extends Plugin {
   private readonly blocks = new Map<HTMLElement, OpenUIBlock>();
+  private readonly renderers = new Set<OpenUIRenderer>();
+  private readonly extensions = new ExtensionRegistry(() => {
+    if (this.stopped) return;
+    for (const renderer of this.renderers) renderer.setLibrary(this.extensions.library);
+  });
+  readonly api = this.extensions.api;
+  private readonly writeModals = new Set<ConfirmWriteModal>();
+  private vaultRefresh?: ReturnType<typeof setTimeout>;
   private state!: BlockStateStore;
   private stopped = false;
   settings = loadSettings(undefined);
   private savedSettings?: OpenUISettings;
   private blockData: object = { version: 1, files: {} };
   private writes = Promise.resolve();
+
+  createRenderer(
+    container: HTMLElement, owner: import("obsidian").Component, sourcePath: string,
+    options: Pick<import("./render").RendererOptions, "callbacks" | "initialState"> = {},
+  ) {
+    const renderer = new OpenUIRenderer(container, {
+      app: this.app, owner, sourcePath, ...options, library: this.extensions.library,
+      distinguishToolKinds: true, toolProvider: this.extensions.toolProvider,
+    });
+    this.renderers.add(renderer);
+    return renderer;
+  }
+
+  disposeRenderer(renderer: OpenUIRenderer) {
+    if (this.renderers.delete(renderer)) renderer.dispose();
+  }
+
+  get systemPrompt() { return this.extensions.library.prompt(); }
+
+  handleAction(container: HTMLElement, action: ActionEvent, path: string, state: Record<string, unknown>) {
+    const event = new CustomEvent<ActionEvent>("openui-action", { detail: action, bubbles: true, cancelable: true });
+    if (!container.dispatchEvent(event)) return;
+    if (action.type === BuiltinActionType.OpenUrl) {
+      const url = webUrl(action.params?.url, true);
+      if (url) container.ownerDocument.defaultView?.open(url, "_blank", "noopener,noreferrer");
+    } else {
+      const handler = this.extensions.getAction(action.type);
+      if (handler) {
+        void Promise.resolve().then(() => handler(action, { app: this.app, sourcePath: path, state }))
+          .catch(() => new Notice("The OpenUI action " + action.type + " failed."));
+      }
+    }
+  }
+
+  private confirmWrite = (operation: string, path: string) => {
+    if (this.stopped) return Promise.resolve(false);
+    if (!this.settings.confirmVaultWrites) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      const modal = new ConfirmWriteModal(this.app, operation, path, (accepted) => {
+        this.writeModals.delete(modal);
+        resolve(accepted && !this.stopped);
+      });
+      this.writeModals.add(modal);
+      modal.open();
+    });
+  };
+
+  private refreshVaultQueries = () => {
+    clearTimeout(this.vaultRefresh);
+    this.vaultRefresh = setTimeout(() => {
+      for (const renderer of this.renderers) renderer.invalidateQueries();
+    }, 150);
+  };
 
   updateSettings(update: Partial<OpenUISettings>) {
     this.settings = loadSettings({ ...this.settings, ...update });
@@ -109,6 +163,12 @@ export default class OpenUIPlugin extends Plugin {
       return this.savePluginData();
     });
     this.addSettingTab(new OpenUISettingTab(this));
+    registerVaultTools(this.app, this.api, this.confirmWrite);
+    this.registerEvent(this.app.metadataCache.on("changed", this.refreshVaultQueries));
+    this.registerEvent(this.app.metadataCache.on("resolved", this.refreshVaultQueries));
+    this.registerEvent(this.app.vault.on("create", this.refreshVaultQueries));
+    this.registerEvent(this.app.vault.on("rename", this.refreshVaultQueries));
+    this.registerEvent(this.app.vault.on("delete", this.refreshVaultQueries));
     this.registerMarkdownCodeBlockProcessor("openui", (source, el, context) => this.processBlock(source, el, context));
     this.addCommand({
       id: "reset-note-state",
@@ -127,8 +187,11 @@ export default class OpenUIPlugin extends Plugin {
 
   onunload() {
     this.stopped = true;
+    clearTimeout(this.vaultRefresh);
+    for (const modal of this.writeModals) modal.close();
     for (const block of this.blocks.values()) block.unload();
     this.blocks.clear();
+    for (const renderer of this.renderers) this.disposeRenderer(renderer);
   }
 
   private processBlock(source: string, el: HTMLElement, context: MarkdownPostProcessorContext) {
