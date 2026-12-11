@@ -249,6 +249,33 @@ describe("OpenUI settings", () => {
 });
 
 describe("active library and vault tools", () => {
+  it("registers typed functions in live blocks and the prompt until disposed", async () => {
+    const { plugin, process } = await loadPlugin();
+    const el = container();
+    process(`root = Stack([TextContent("Default: " + @Percent(3)),
+  TextContent("Explicit: " + @Percent(3, 4)),
+  TextContent("Bad arg: " + (@Percent("bad", 4) == null ? "rejected" : "accepted")),
+  TextContent("Bad return: " + (@Percent(3, 0) == null ? "rejected" : "accepted"))])`, el, context("Functions.md", 0));
+    const fn = vi.fn(({ part, total }: { part: number; total: number }) =>
+      total === 0 ? (123 as unknown as string) : Math.round(100 * part / total) + "%");
+    const remove = plugin.api.registerFunction("Percent", {
+      params: z.object({ part: z.number(), total: z.number().default(10) }),
+      returns: z.string(),
+      description: "Format part divided by total as a percentage.",
+      fn,
+    });
+    const content = el.querySelector(".openui-content")!;
+    expect(plugin.systemPrompt).toContain("Percent(part: number");
+    expect(content.textContent).toContain("Default: 30%Explicit: 75%Bad arg: rejectedBad return: rejected");
+    expect(fn).toHaveBeenCalledWith({ part: 3, total: 10 });
+    expect(fn).not.toHaveBeenCalledWith({ part: "bad", total: 4 });
+    expect(fn).toHaveBeenCalledWith({ part: 3, total: 0 });
+    remove();
+    expect(plugin.systemPrompt).not.toContain("Percent(part: number");
+    expect(content.textContent).not.toContain("30%");
+    expect(el.querySelector("details")?.textContent).toContain("unknown-function");
+  });
+
   it("registers a component, typed action and query in mounted blocks and the system prompt", async () => {
     const { plugin, process } = await loadPlugin();
     const { z } = await import("zod/v4");

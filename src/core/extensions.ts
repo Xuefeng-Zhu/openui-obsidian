@@ -1,6 +1,6 @@
 import {
-  BuiltinActionType, createLibrary, defineAction, defineComponent, generatePrompt,
-  type ActionEvent, type Library, type ToolSpec,
+  BuiltinActionType, createLibrary, defineAction, defineComponent, defineFunction, generatePrompt,
+  type ActionEvent, type DefinedFunction, type Library, type ToolSpec,
 } from "@openuidev/lang-core";
 import type { App } from "obsidian";
 import { z } from "zod/v4";
@@ -22,6 +22,9 @@ export interface ComponentRegistration<T extends z.ZodObject> {
     children: (parent: HTMLElement, value?: unknown) => void,
   ): void;
 }
+
+export type FunctionRegistration<T extends z.ZodObject, R extends z.ZodType | undefined = undefined> =
+  Omit<DefinedFunction<T, R>, "name">;
 
 export interface ActionContext {
   app: App;
@@ -45,6 +48,7 @@ type Registration = { name: string; spec: ToolSpec; kind: ToolRegistration<z.Zod
 
 export class ExtensionRegistry {
   private readonly components = new Map<string, ReturnType<typeof defineComponent<z.ZodObject, ComponentRender>>>();
+  private readonly functions = new Map<string, DefinedFunction>();
   private readonly actions = new Map<string, { def: ReturnType<typeof defineAction>; handler: ActionHandler }>();
   private readonly tools = new Map<string, Registration>();
   private active?: OpenUILibrary;
@@ -56,6 +60,15 @@ export class ExtensionRegistry {
       this.checkName(name);
       const def = defineComponent({ name, props, description, component: render as ComponentRender });
       return this.register(this.components, name, def);
+    },
+    registerFunction: <T extends z.ZodObject, R extends z.ZodType | undefined = undefined>(
+      name: string, registration: FunctionRegistration<T, R>,
+    ) => {
+      this.checkName(name);
+      if (!/^[A-Z]/.test(name)) {
+        throw new Error("Invalid OpenUI function name " + name + ".");
+      }
+      return this.register(this.functions, name, defineFunction({ ...registration, name }) as DefinedFunction);
     },
     registerAction: (name: string, handler: ActionHandler, options?: { schema?: z.ZodObject; description?: string }) => {
       this.checkName(name);
@@ -101,7 +114,7 @@ export class ExtensionRegistry {
       throw new Error("Invalid OpenUI name " + name + ".");
     }
     if (Object.hasOwn(defaultLibrary.components, name) || this.components.has(name) ||
-      this.actions.has(name) || this.tools.has(name)) throw new Error("OpenUI name already registered: " + name);
+      this.functions.has(name) || this.actions.has(name) || this.tools.has(name)) throw new Error("OpenUI name already registered: " + name);
   }
 
   private register<T>(map: Map<string, T>, name: string, value: T) {
@@ -124,6 +137,7 @@ export class ExtensionRegistry {
   private buildLibrary(): OpenUILibrary {
     const custom = createLibrary({
       components: [...this.components.values()],
+      functions: [...this.functions.values()],
       actions: [...this.actions.values()].map(({ def }) => def),
     });
     const spec = custom.toSpec();
@@ -135,6 +149,7 @@ export class ExtensionRegistry {
     const schema = {
       ...base,
       ...((base.actions || customSchema.actions) && { actions: { ...base.actions, ...customSchema.actions } }),
+      ...((base.functions || customSchema.functions) && { functions: { ...base.functions, ...customSchema.functions } }),
       properties: { ...base.properties, ...customSchema.properties },
       $defs: { ...customSchema.$defs, ...base.$defs },
     };
@@ -142,6 +157,7 @@ export class ExtensionRegistry {
       ...defaultLibrarySpec, componentGroups: groups, schema, ...defaultPromptOptions,
       components: { ...defaultLibrarySpec.components, ...spec.components },
       actions: { ...defaultLibrarySpec.actions, ...spec.actions },
+      functions: { ...defaultLibrarySpec.functions, ...spec.functions },
       tools,
       bindings: true,
       additionalRules: [
@@ -151,7 +167,7 @@ export class ExtensionRegistry {
       ],
     };
     return {
-      ...defaultLibrary, __libraryId: custom.__libraryId, actions: custom.actions, componentGroups: groups,
+      ...defaultLibrary, functions: { ...defaultLibrary.functions, ...custom.functions }, __libraryId: custom.__libraryId, actions: custom.actions, componentGroups: groups,
       components: { ...defaultLibrary.components, ...custom.components },
       tools,
       toSpec: () => promptSpec,

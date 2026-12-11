@@ -136,6 +136,19 @@ The component render callback receives a retained DOM element. Reuse its child e
 
 Action handlers receive the Lang Core event and a context with the Obsidian app, source path and state. The optional third argument describes the action and defines its positional parameters in Zod schema order.
 
+Register a pure function with a Zod v4 parameter object and an optional return schema. Parameter order in the schema determines argument order in OpenUI Lang.
+
+```ts
+this.register(api.registerFunction("Percent", {
+  params: z.object({ part: z.number(), total: z.number().positive().default(100) }),
+  returns: z.string(),
+  description: "Format part divided by total as a percentage.",
+  fn: ({ part, total }) => Math.round(100 * part / total) + "%",
+}));
+```
+
+Use `TextContent(@Percent(3, 4))` to display `75%`. The evaluator applies defaults and returns `null` for invalid arguments, invalid results, or a thrown error. Disposing the registration updates open blocks and the system prompt.
+
 A tool's Zod v4 `schema` validates its arguments before `run` executes. The optional `output` schema describes the result in the prompt. Use `kind: "query"` for reads and `kind: "mutation"` for side effects. Extension mutations handle their own confirmation prompts.
 
 With both plugins enabled, add this block to a note to try the registrations.
