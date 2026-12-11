@@ -300,6 +300,24 @@ describe("OpenUI chat pane", () => {
     expect(request.mock.calls[1][1]?.signal?.aborted).toBe(true);
   });
 
+  it("opens chat from a note action with its current program and bound state", async () => {
+    const { plugin, process, app } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only" });
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response("data: [DONE]\n\n"));
+    vi.stubGlobal("fetch", request);
+    const code = program.replace("note, echo", "note, echo, next") + '\nnext = Button("Follow up", @ToAssistant("Expand this note"))';
+    const el = container();
+    process(code, el, context("Notes/Report.md", 0));
+    enter(el.querySelector("input")!, "Current value");
+    el.querySelector<HTMLButtonElement>('[data-statement="next"] button')!.click();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+    const send = JSON.parse(String(request.mock.calls[0][1]?.body)).messages[1].content;
+    expect(send).toContain("Expand this note");
+    expect(send).toContain('"sourcePath":"Notes/Report.md"');
+    expect(send).toContain('"$note":"Current value"');
+    expect(app.workspace.getLeavesOfType("openui-chat")).toHaveLength(1);
+  });
+
   it("shows provider failures through an aria-live status and copies the current system prompt", async () => {
     const { plugin, mock, app } = await loadPlugin();
     plugin.updateSettings({ apiKey: "test-only" });
@@ -386,6 +404,28 @@ describe("streaming into a Markdown editor", () => {
     expect(editor.getValue()).toBe("Intro\nBefore\nAfter");
     expect(editor.redo()).toBe(true);
     expect(editor.getValue()).toContain(code);
+  });
+
+  it("batches editor changes and stops if the user edits inside the draft", async () => {
+    const { plugin, app } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only", renderThrottleMs: 60 });
+    const { editor, note } = await openEditor(app, "Draft.md", "");
+    const network = provider();
+    const args = [editor, note, "Build a UI"] as unknown as Parameters<typeof plugin.noteStreams.start>;
+    const dispatch = vi.spyOn(editor.cm, "dispatch");
+    const task = plugin.noteStreams.start(...args);
+    await vi.waitFor(() => expect(network.request).toHaveBeenCalledOnce());
+    network.send("root = ");
+    network.send('Stack([TextContent("Preview")])');
+    await vi.waitFor(() => expect(editor.getValue()).toContain("Preview"));
+    expect(dispatch).toHaveBeenCalledTimes(2);
+
+    const from = editor.getValue().indexOf("Preview");
+    editor.cm.dispatch({ changes: { from, to: from + 7, insert: "User edit" } });
+    await task;
+    expect(editor.getValue()).toContain("User edit");
+    expect(plugin.noteStreams.draft).toBeUndefined();
+    expect(network.request.mock.calls[0][1]?.signal?.aborted).toBe(true);
   });
 
   it("cancels streaming, leaves the partial fence intact, and inserts a chat response in a note", async () => {

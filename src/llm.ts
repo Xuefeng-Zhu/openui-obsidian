@@ -33,10 +33,10 @@ export async function* sseData(body: ReadableStream<Uint8Array>, signal: AbortSi
   const stop = () => { void reader.cancel().catch(() => {}); };
   signal.addEventListener("abort", stop, { once: true });
   try {
-    signal.throwIfAborted();
+    if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
     while (true) {
       const { value, done } = await reader.read();
-      signal.throwIfAborted();
+      if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
       const chunk = decoder.decode(value, { stream: !done });
       for (const char of chunk) {
         if (afterCR) {

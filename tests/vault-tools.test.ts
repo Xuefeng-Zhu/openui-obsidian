@@ -4,7 +4,7 @@ import { ExtensionRegistry } from "../src/core/extensions";
 import { notePath, registerVaultTools } from "../src/vault-tools";
 import { App } from "./mocks/obsidian";
 
-it.each(["../secret.md", "/root.md", "a/../b.md", "C:/escape.md", "\\server\\file.md", "a//b.md", "a/./b.md", "a.txt", "file.md\0"])(
+it.each(["../secret.md", "/root.md", "a/../b.md", "C:/escape.md", "\\server\\file.md", "a//b.md", "a/./b.md", "a/ .. /b.md", "a.txt", "file.md\0"])(
   "rejects unsafe or non-Markdown paths (%s)", (path) => { expect(() => notePath(path)).toThrow("vault-relative"); },
 );
 

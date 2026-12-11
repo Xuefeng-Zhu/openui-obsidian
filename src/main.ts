@@ -56,9 +56,9 @@ class OpenUIBlock extends MarkdownRenderChild {
     else this.renderer.replace(this.source);
   }
 
-  matchesDraft(draft: NoteDraft) {
+  matchesDraft(draft: NoteDraft, source = this.source) {
     return !this.isReplay && this.location.path === draft.path &&
-      (this.location.line === undefined ? this.source.trim() === draft.source.trim() : this.location.line === draft.line);
+      (this.location.line === undefined ? source.trim() === draft.source.trim() : this.location.line === draft.line);
   }
 
   update(source: string, streaming = false) {
@@ -134,7 +134,7 @@ export default class OpenUIPlugin extends Plugin {
   private stopped = false;
   settings = loadSettings(undefined);
   private savedSettings?: OpenUISettings;
-  private blockData: object = { version: 1, files: {} };
+  private blockData: ReturnType<BlockStateStore["snapshot"]> = { version: 1, files: {} };
   private writes = Promise.resolve();
   private openingChat?: Promise<ChatView | undefined>;
   private promptModal?: SystemPromptModal;
@@ -271,12 +271,11 @@ export default class OpenUIPlugin extends Plugin {
     const savedSettings = saved && typeof saved === "object" && "settings" in saved ? saved.settings : undefined;
     this.settings = loadSettings(savedSettings);
     if (savedSettings !== undefined) this.savedSettings = this.settings;
-    const stateData = saved && typeof saved === "object" && "files" in saved ? { version: 1, files: saved.files } : undefined;
-    if (stateData) this.blockData = stateData;
     this.state = new BlockStateStore(saved, (data) => {
       this.blockData = data;
-      return this.savePluginData();
+      this.savePluginData();
     });
+    this.blockData = this.state.snapshot();
     this.addSettingTab(new OpenUISettingTab(this));
     this.registerView(chatViewType, (leaf) => new ChatView(leaf, this));
     this.addRibbonIcon("messages-square", "OpenUI: Open chat", () => { void this.openChat(); });
@@ -356,8 +355,10 @@ export default class OpenUIPlugin extends Plugin {
   private processBlock(source: string, el: HTMLElement, context: MarkdownPostProcessorContext, replayBlock = false) {
     const current = this.blocks.get(el);
     if (current?.location.path === context.sourcePath && current.isReplay === replayBlock) {
+      const line = context.getSectionInfo(el)?.lineStart;
+      if (line !== undefined && line >= 0) current.location.line = line;
       const draft = this.noteStreams.draft;
-      if (draft && current.matchesDraft(draft)) current.update(draft.source, true);
+      if (draft && current.matchesDraft(draft, source)) current.update(draft.source, true);
       else current.update(source);
       return;
     }

@@ -28,11 +28,105 @@ controls = Buttons([Button("Add one", @Set($count, $count + 1)), Button("Reset",
 
 Changes to `$state` are saved per block. Run **OpenUI: Reset OpenUI state in current note** from the command palette to restore the note's block defaults. If a block has diagnostics, expand its **OpenUI diagnostic** summary beneath the rendered content.
 
+## Generate OpenUI
+
+1. Open **Settings → OpenUI**. Set the provider's base URL, API key and model. The defaults target Nebius Token Factory at `https://api.tokenfactory.nebius.com/v1` with `Qwen/Qwen3-30B-A3B-Instruct-2507`. The password field saves the key in this vault's OpenUI plugin data.
+2. Use the ribbon button or **OpenUI: Open chat**. Enter a prompt and choose **Send** or press Ctrl+Enter or Cmd+Enter. Use **Stop** to keep the partial response, **Copy source** for the OpenUI program or **Insert into note** to add it at the cursor of the active or most recent Markdown editor.
+3. To generate into a note directly, place the cursor in an editing view and run **OpenUI: Ask into current note**. The plugin inserts a closed fence, updates it in batches and renders it in Live Preview or Reading view. **OpenUI: Cancel stream into note** keeps the partial block. An intact generated block is one CodeMirror undo step.
+
+The transport uses `fetch()` and its response stream on desktop and mobile. Obsidian's `requestUrl()` exposes a buffered response, so it cannot render incoming tokens. The configured endpoint must allow CORS requests from Obsidian. [Obsidian requestUrl API](https://docs.obsidian.md/Reference/TypeScript%20API/requestUrl)
+
+You can adjust temperature, max tokens and render throttle in the settings tab. The default throttle is 80 ms. Set it to 0 for immediate updates. **Persist state** is on by default. Turning it off skips loading and saving a block's state while it is off.
+
+Each request includes a Lang Core system prompt generated from the active library. Run **OpenUI: Show system prompt** to inspect or copy it. Clicking an `@ToAssistant` action sends its message together with the block source, path, current state and form values to the configured provider. Vault queries and mutations run locally when the UI renders or the user acts.
+
+## Vault tools
+
+| Query tool | Result |
+| --- | --- |
+| `search_notes(query, limit?)` | Matching paths, titles, excerpts and frontmatter. A `#tag` query includes subtags. |
+| `read_note(path)` | The note path and Markdown source. |
+| `get_frontmatter(path)` | The note's frontmatter properties. |
+| `list_tasks(path?, query?, status?)` | Matching tasks with path, one-based line, text and completion state. Status can be `open`, `done` or `all`. |
+| `recent_notes(limit?)` | Recently modified Markdown notes. |
+| `list_tags()` | Inline and frontmatter tags with per-note counts. |
+
+The mutation tools are `create_note(path, content)`, `append_to_note(path, text)`, `set_frontmatter(path, key, value)` and `toggle_task(path, line)`. Paths are vault-relative Markdown paths with a `.md` extension. The parent folder must already exist when creating a note. **Confirm before vault writes** is on by default. Query results refresh after vault or metadata changes.
+
+In a program, use `Query("list_tasks", {status: "open"}, [])` to read data. Declare a write with `Mutation("create_note", {path: $path, content: $body})` and use `@Run` in a button to run it.
+
+## Replay without an API key
+
+Run **OpenUI: Open replay gallery** and play an example. The gallery contains a task dashboard, a reading list for notes tagged `#reading`, a project tracker and a tag explorer. Each recording uses the current vault as its data source and displays **Replay — recorded stream, no model call**.
+
+To add a replay directly to a note, use a recording ID in an `openui-stream` fence.
+
+````markdown
+```openui-stream
+task-dashboard
+```
+````
+
+The IDs, source programs and chunk timing are in [examples](examples).
+
+## Plugin API
+
+Once OpenUI is loaded, its instance exposes `app.plugins.plugins.openui.api`. Components and actions join the active parser library and system prompt. Tool definitions join the registry used by `Query` and `Mutation` and appear in the prompt with their input schema. Each registration returns a disposer. Call it when your plugin unloads.
+
+```ts
+import { Notice } from "obsidian";
+import { z } from "zod/v4";
+
+const api = app.plugins.plugins.openui.api;
+const dispose = [
+  api.registerComponent("GreetingCard", {
+    props: z.object({ heading: z.string(), children: z.array(z.unknown()) }),
+    description: "A heading followed by child components. Use inside Stack.",
+    render(ctx, props, children) {
+      const heading = ctx.el.querySelector("h3") ?? ctx.el.createEl("h3");
+      heading.setText(props.heading ?? "");
+      const body = ctx.el.querySelector("section") ?? ctx.el.createEl("section");
+      children(body);
+    },
+  }),
+  api.registerAction("ShowGreeting", ({ params }) => {
+    new Notice(String(params.message));
+  }, {
+    schema: z.object({ message: z.string() }),
+    description: "Display the message in an Obsidian notice.",
+  }),
+  api.registerTool("example_greeting", {
+    schema: z.object({ name: z.string() }),
+    output: z.object({ message: z.string() }),
+    description: "Build a greeting for a name.",
+    kind: "query",
+    run({ name }) {
+      return { message: "Hello, " + name };
+    },
+  }),
+];
+
+// Register cleanup with the consuming plugin.
+this.register(() => dispose.reverse().forEach((unregister) => unregister()));
+```
+
+The component render callback receives a retained DOM element. Reuse its child elements across updates and call `children(container, value?)` to reconcile an OpenUI slot. The default slot value is `props.children`. During streaming, props can still be arriving. Action handlers receive the Lang Core event and a context with the Obsidian app, source path and state. A tool's Zod v4 schema validates its arguments before `run` executes. Use `kind: "mutation"` for side effects and implement any confirmations your extension needs.
+
+```openui
+root = Stack([GreetingCard(greeting.message, [hello])])
+greeting = Query("example_greeting", {name: "Obsidian"}, {message: ""})
+hello = Button("Show greeting", @ShowGreeting(greeting.message))
+```
+
 ## Development
 
 ```sh
 npm run typecheck
 npm test
+npm run build
+npm run smoke:live
 ```
 
-See [NOTES.md](NOTES.md) for the Phase 1 status and [PLAN.md](PLAN.md) for the planned chat and vault integrations.
+The live smoke test reads `NEBIUS_API_KEY` from the environment and skips when it is absent. Set `NEBIUS_MODEL` to override the default model. The test sends a small prompt to Nebius and checks the streamed OpenUI parse against a batch parse. Keep keys out of source control.
+
+See [NOTES.md](NOTES.md) for verification results and [PLAN.md](PLAN.md) for the next phases.

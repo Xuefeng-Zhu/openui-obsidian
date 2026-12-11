@@ -1,5 +1,6 @@
 type BlockState = Record<string, unknown>;
-type StateWriter = (data: { version: number; files: Record<string, Record<string, BlockState>> }) => void;
+type StoredBlockState = { version: 1; files: Record<string, Record<string, BlockState>> };
+type StateWriter = (data: StoredBlockState) => void;
 
 function isRecord(value: unknown): value is BlockState {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -33,17 +34,16 @@ export class BlockStateStore {
     else blocks.delete(key);
     if (blocks.size) this.entries.set(path, blocks);
     else this.entries.delete(path);
-    this.save();
+    this.write(this.snapshot());
   }
 
   reset(path: string) {
-    if (this.entries.delete(path)) this.save();
+    if (this.entries.delete(path)) this.write(this.snapshot());
   }
 
-  private save() {
+  snapshot(): StoredBlockState {
     const files = Object.fromEntries(Array.from(this.entries, ([file, blocks]) => [file, Object.fromEntries(blocks)]));
-    const snapshot = { version: 1, files };
-    this.write(snapshot);
+    return { version: 1, files };
   }
 }
 

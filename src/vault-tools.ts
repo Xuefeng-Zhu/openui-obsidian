@@ -6,12 +6,12 @@ const pathSchema = z.string().describe("Vault-relative Markdown path including .
 const limitSchema = z.number().int().min(1).max(100).optional();
 const noteInfo = z.object({ path: z.string(), title: z.string(), modified: z.number() });
 const taskInfo = z.object({ path: z.string(), line: z.number(), text: z.string(), completed: z.boolean() });
-const taskPattern = /^(\s*(?:>\s*)*(?:[-+*]|\d+[.)])\s+\[)([^\]\r\n])(\]\s+)(.*)$/;
+const taskPattern = /^(\s*(?:>\s*)*(?:[-+*]|\d+[.)])\s+\[)([^\]\r\n])(\](?:[ \t]+|$))(.*)$/;
 
 export function notePath(raw: string) {
   const path = raw.trim();
   if (!path || /[\\:\x00-\x1f\x7f]/.test(path) ||
-    path.split("/").some((part) => !part || part === "." || part === "..") ||
+    path.split("/").some((part) => !part.trim() || part.trim() === "." || part.trim() === "..") ||
     !/\.md$/i.test(path)) {
     throw new Error("Use a vault-relative Markdown path such as Projects/Plan.md.");
   }
@@ -138,7 +138,7 @@ export function registerVaultTools(app: App, api: ExtensionRegistry["api"], conf
     schema: z.object({ path: pathSchema, text: z.string() }), output: noteInfo,
     run: ({ path, text }) => write("Append to note", path, async (safePath) => {
       const file = fileAt(safePath);
-      await vault.append(file, text);
+      await vault.process(file, (content) => content + text);
       return info(file);
     }),
   });
