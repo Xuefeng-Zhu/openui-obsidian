@@ -20,4 +20,4 @@ it.skipIf(!existsSync(upstream))("keeps the vendored fixtures byte-identical to 
   for (const file of upstreamFiles) {
     expect(readFileSync(join(fixtures, file)).equals(readFileSync(join(upstream, file))), file).toBe(true);
   }
-});
+}, 120_000); // reads 288 files; slow shared filesystems need more than the default 5 s
