@@ -38,6 +38,7 @@ export class ProgramSession {
   private frame?: ProgramFrame;
   private rawFrame?: ProgramFrame;
   private blocked = false;
+  private pendingVaultRefresh = false;
   private revision = 0;
   private lifetime = 0;
   private readonly waitingTools = new Set<(cancel: boolean) => void>();
@@ -80,7 +81,11 @@ export class ProgramSession {
   }
 
   invalidateQueries(statementIds?: string[]) {
-    if (!this.blocked) this.frame?.view.queryManager.invalidate(statementIds);
+    if (this.blocked || this.streaming) {
+      if (!statementIds) this.pendingVaultRefresh = true;
+      return;
+    }
+    this.frame?.view.queryManager.invalidate(statementIds);
   }
 
   retryQueries() {
@@ -233,6 +238,10 @@ export class ProgramSession {
     else {
       this.mounted = true;
       this.runtime.mount();
+    }
+    if (!this.blocked && this.pendingVaultRefresh) {
+      this.pendingVaultRefresh = false;
+      view.queryManager.invalidate();
     }
     // Initialization and query registration can change the frame during commit.
     const current = this.runtime.render(this.source, this.streaming);

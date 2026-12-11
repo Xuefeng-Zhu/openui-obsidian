@@ -624,6 +624,35 @@ meta = Query("get_frontmatter", {path: "Demo.md"}, {})`, el, context("Demo.md", 
     }
   });
 
+  it("flushes one deferred vault refresh after a non-polling query settles", async () => {
+    const app = new App();
+    const file = await app.vault.create("Demo.md", "Initial");
+    const { plugin } = await loadPlugin(app);
+    const read = vi.spyOn(app.vault, "cachedRead");
+    const el = container();
+    const renderer = plugin.createRenderer(el, plugin, "Demo.md");
+    renderer.replace('root = Stack([TextContent(source.content)])\n' +
+      'source = Query("read_note", {path: "Demo.md"}, {content: ""})');
+    await vi.waitFor(() => expect(el.textContent).toContain("Initial"));
+
+    vi.useFakeTimers();
+    try {
+      renderer.push("\n");
+      await app.vault.modify(file, "Intermediate");
+      await vi.advanceTimersByTimeAsync(150);
+      await app.vault.modify(file, "Latest");
+      await vi.advanceTimersByTimeAsync(150);
+      expect(read).toHaveBeenCalledOnce();
+      expect(el.textContent).toContain("Initial");
+      renderer.end();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(el.textContent).toContain("Latest");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("requires confirmation, reports cancellation, and refreshes queries on metadata changes", async () => {
     const { process, app } = await loadPlugin();
     const file = await app.vault.create("Demo.md", "Initial");
