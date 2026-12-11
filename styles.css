@@ -269,6 +269,7 @@
 .openui-table { width: 100%; }
 .openui-table :is(td, th) { vertical-align: top; text-align: start; }
 .openui-table :is(.openui-numeric, .openui-action-cell) { text-align: end; }
+.openui-table .openui-action-cell button { overflow-wrap: normal; }
 .openui-table input { width: 100%; min-inline-size: var(--size-4-16); }
 .openui-chart svg { width: 100%; display: block; }
 .openui-chart-axis, .openui-chart-ring-guide { stroke: var(--background-modifier-border); stroke-width: 1; fill: none; }

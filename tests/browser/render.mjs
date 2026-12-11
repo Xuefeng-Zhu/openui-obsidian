@@ -44,7 +44,7 @@ const palettes = {
 
 const cards = `[OverviewCardItem("one", Text("text", "One")),
   OverviewCardItem("two", Text("text", "Two")), OverviewCardItem("three", Text("text", "Three"))]`;
-const source = `root = Stack([Card([TextContent("Summary"), tabs]), grid, fixed, carousel, table, form, code,
+const source = `root = Stack([Card([TextContent("Summary"), tabs]), grid, fixed, carousel, table, actions, form, code,
   TagBlock(["Small"], "sm"), TagBlock(["Large"], "lg"), Button("Small action", null, "secondary", "normal", "small"),
   Button("Large action", null, "secondary", "normal", "large")])
 tabs = Tabs([TabItem("one", "First", [TextContent("First panel")]),
@@ -55,6 +55,8 @@ carousel = OverviewCardBlock(${cards}, "carousel", true, null, 14)
 table = EditableTable("Orders", [{type: "text", header: "Description"}, {type: "text", header: "Owner"},
   {type: "url", header: "Source"}, {type: "number", header: "Count"}, {type: "date-single", header: "Due"}],
   [{id: "First", values: ["Product", "Alice", "", 1, "2026-12-11"]}])
+actions = Table([Col("Task", ["Check the ridge relay battery"]), Col("Note", ["Field Notes/Relay Survey.md"]),
+  Col("Toggle", [Button("Complete", null, "secondary")], "action")])
 form = Form("Contact", Buttons([Button("Send")]), [FormControl("Name", Input("name", "Name", "text", {required: true}), "Full name"),
   FormControl("City", Select("city", [SelectItem("Athens", "Athens")], null, null, null, "large"))])
 code = CodeBlock("text", ${JSON.stringify("Unbroken".repeat(48))})`;
@@ -116,6 +118,8 @@ test("retains readable theme colors and confines overflow to cards, code and tab
           };
           const card = getComputedStyle(find(".openui-card"));
           const tab = getComputedStyle(find('[aria-selected="true"]'));
+          const label = document.createRange();
+          label.selectNodeContents(find(".openui-action-cell button"));
           return {
             columns: count('[data-statement="grid"] .openui-card-grid'),
             fixed: count('[data-statement="fixed"] .openui-card-grid'),
@@ -123,6 +127,8 @@ test("retains readable theme colors and confines overflow to cards, code and tab
             carouselGap: getComputedStyle(find(".openui-card-carousel")).gap,
             carouselScrolls: overflows(".openui-card-carousel"),
             tableScrolls: overflows(".openui-table-scroll"),
+            actionLabelLines: label.getClientRects().length,
+            actionLabelWrap: getComputedStyle(find(".openui-action-cell button")).overflowWrap,
             codeScrolls: overflows("pre"),
             blockScrolls: block.scrollWidth > block.clientWidth,
             normal: card.color, background: card.backgroundColor,
@@ -140,6 +146,8 @@ test("retains readable theme colors and confines overflow to cards, code and tab
         assert.equal(measurements.carouselScrolls, true);
         assert.equal(measurements.codeScrolls, true);
         if (columns === 1) assert.equal(measurements.tableScrolls, true);
+        assert.equal(measurements.actionLabelLines, 1);
+        assert.equal(measurements.actionLabelWrap, "normal");
         assert.equal(measurements.blockScrolls, false);
         assert.ok(contrast(measurements.normal, measurements.background) >= 4.5);
         assert.ok(contrast(measurements.tabText, measurements.background) >= 4.5);
