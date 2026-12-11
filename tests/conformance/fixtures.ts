@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { libraryFromSpec, type ProgramLibrarySpec } from "../../src/core/library";
 
-export const fixtures = fileURLToPath(new URL("../fixtures/1.0/", import.meta.url));
+export const fixtures = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/1.0");
 
 function directories(path: string) {
   return readdirSync(path, { withFileTypes: true })
