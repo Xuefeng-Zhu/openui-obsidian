@@ -1,0 +1,35 @@
+name: Release
+
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Verify the tag matches the plugin and compatibility map
+        run: |
+          node --input-type=commonjs - <<'NODE'
+          const assert = require('node:assert/strict');
+          const manifest = require('./manifest.json');
+          assert.equal(process.env.GITHUB_REF_NAME, manifest.version);
+          assert.equal(require('./package.json').version, manifest.version);
+          assert.equal(require('./versions.json')[manifest.version], manifest.minAppVersion);
+          NODE
+      - name: Create a draft release with the plugin assets
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes main.js manifest.json styles.css
