@@ -185,8 +185,9 @@ export default class OpenUIPlugin extends Plugin {
     await chat?.showResponse(recording.title, path, (signal) => replay(recording, signal), undefined, replayLabel);
   }
 
-  complete(messages: ChatMessage[], signal: AbortSignal) {
-    return streamCompletion(this.settings, [{ role: "system", content: this.systemPrompt }, ...messages], signal);
+  complete(messages: ChatMessage[], signal: AbortSignal, editMode = false) {
+    const prompt = editMode ? this.extensions.library.prompt({ editMode: true }) : this.systemPrompt;
+    return streamCompletion(this.settings, [{ role: "system", content: prompt }, ...messages], signal);
   }
 
   createRenderer(
@@ -301,8 +302,28 @@ export default class OpenUIPlugin extends Plugin {
     });
     this.addCommand({
       id: "cancel-note-stream", name: "Cancel stream into note",
-      checkCallback: (checking) => checking ? !!this.noteStreams.draft : this.noteStreams.cancel(),
+      checkCallback: (checking) => checking ? this.noteStreams.running : this.noteStreams.cancel(),
     });
+    for (const mode of ["edit", "patch"] as const) {
+      const streaming = mode === "edit";
+      const title = streaming ? "Edit OpenUI block with a prompt" : "Apply patch to OpenUI block";
+      this.addCommand({
+        id: mode + "-note-block", name: title,
+        editorCheckCallback: (checking, editor, note) => {
+          const target = this.noteStreams.editTarget(editor, note);
+          if (!target) return false;
+          if (!checking) {
+            this.askModal?.close();
+            this.askModal = new PromptModal(this.app, (input) => {
+              if (streaming) void this.noteStreams.streamPatch(target, input);
+              else this.noteStreams.applyPatch(target, input);
+            }, { title, input: streaming ? "Prompt" : "OpenUI patch", submit: streaming ? "Edit" : "Apply patch" });
+            this.askModal.open();
+          }
+          return true;
+        },
+      });
+    }
     this.addCommand({ id: "open-chat", name: "Open chat", callback: () => { void this.openChat(); } });
     this.addCommand({
       id: "replay-gallery", name: "Open replay gallery", callback: () => {

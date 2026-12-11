@@ -566,6 +566,77 @@ describe("streaming into a Markdown editor", () => {
     expect(network.request.mock.calls[0][1]?.signal?.aborted).toBe(true);
   });
 
+  it("applies a pasted §7 patch to the live block, retains field state and supports one undo", async () => {
+    const { mock, app, process } = await loadPlugin();
+    const source = program.replace("note, echo", "note, echo, gone") + '\ngone = TextContent("Remove me")';
+    const markdown = "Before\n```openui\n" + source + "\n```\nAfter";
+    const { editor, note } = await openEditor(app, "Patch.md", markdown);
+    const el = container();
+    process(source, el, context("Patch.md", 1));
+    const input = el.querySelector("input")!;
+    enter(input, "Keep this");
+    editor.setCursor({ line: 3, ch: 0 });
+
+    const patch = mock.commands.get("patch-note-block")!.editorCheckCallback!;
+    const targets = [editor, note] as unknown as Parameters<typeof patch> extends [boolean, ...infer T] ? T : never;
+    expect(patch(false, ...targets)).toBe(true);
+    const dialog = document.querySelector('[role="dialog"]')!;
+    enter(dialog.querySelector("textarea")!,
+      '```openui-lang\nroot = Stack([note, echo, added])\necho = TextContent("Changed")\nadded = TextContent($note)\ngone = null\n```');
+    [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Apply patch")!.click();
+    expect(el.querySelector("input")).toBe(input);
+    expect(input.value).toBe("Keep this");
+    expect(el.querySelector('[data-statement="echo"]')?.textContent).toBe("Changed");
+    expect(el.querySelector('[data-statement="added"]')?.textContent).toBe("Keep this");
+    expect(el.querySelector('[data-statement="gone"]')).toBeNull();
+    expect(editor.getValue()).toContain('\nadded = TextContent($note)\n```\nAfter');
+    expect(editor.getValue()).not.toContain("gone");
+    expect(editor.undo()).toBe(true);
+    expect(editor.getValue()).toBe(markdown);
+  });
+
+  it("keeps a streamed note answer live while an edit patch arrives and merges only at stream end", async () => {
+    const { plugin, mock, app, process } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only", renderThrottleMs: 0 });
+    const { editor, note } = await openEditor(app, "Streamed.md", "");
+    const network = provider();
+    const args = [editor, note, "Build an editable note"] as unknown as Parameters<typeof plugin.noteStreams.start>;
+    const original = plugin.noteStreams.start(...args);
+    await vi.waitFor(() => expect(network.request).toHaveBeenCalledOnce());
+    network.send(program);
+    await vi.waitFor(() => expect(editor.getValue()).toContain(program));
+    const el = container();
+    process(program, el, context("Streamed.md", 0));
+    network.finish();
+    await original;
+    const input = el.querySelector("input")!;
+    enter(input, "Saved during editing");
+
+    editor.setCursor({ line: 2, ch: 0 });
+    const edit = mock.commands.get("edit-note-block")!.editorCheckCallback!;
+    expect(edit(false, ...args.slice(0, 2) as unknown as Parameters<typeof edit> extends [boolean, ...infer T] ? T : never)).toBe(true);
+    const dialog = document.querySelector('[role="dialog"]')!;
+    enter(dialog.querySelector("textarea")!, "Add a second field.");
+    [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Edit")!.click();
+    await vi.waitFor(() => expect(network.request).toHaveBeenCalledTimes(2));
+    const { messages } = JSON.parse(String(network.request.mock.calls[1][1]?.body));
+    expect(messages[0].content).toMatch(/patch/i);
+    expect(messages[2]).toEqual({ role: "assistant", content: program });
+
+    network.send("root = Stack([note, echo, later])\n");
+    await flush();
+    expect(editor.getValue()).toContain(program);
+    expect(el.querySelector('[data-statement="echo"]')?.textContent).toBe("Saved during editing");
+    network.send('later = TextContent("Added")');
+    network.finish();
+    await vi.waitFor(() => expect(editor.getValue()).toContain('later = TextContent("Added")'));
+    expect(el.querySelector('[data-statement="later"]')?.textContent).toBe("Added");
+    expect(el.querySelector("input")).toBe(input);
+    expect(input.value).toBe("Saved during editing");
+    expect(editor.undo()).toBe(true);
+    expect(editor.getValue()).toContain(program);
+  });
+
   it("cancels streaming, leaves the partial fence intact, and inserts a chat response in a note", async () => {
     const { plugin, mock, app } = await loadPlugin();
     plugin.updateSettings({ apiKey: "test-only", renderThrottleMs: 0 });

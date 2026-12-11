@@ -1,7 +1,9 @@
-import { EditorSelection, Transaction } from "@codemirror/state";
+import { EditorSelection, Transaction, type ChangeDesc } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
 import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 import { editorInfoField, Notice, type Editor, type MarkdownFileInfo } from "obsidian";
-import { fenceFor, fencePadding } from "./fence";
+import { mergeStatements } from "@openuidev/lang-core";
+import { fenceFor, fencePadding, findOpenUIFence, type OpenUIFence } from "./fence";
 import { safeErrorMessage } from "./llm";
 import { streamInBatches } from "./stream";
 import type OpenUIPlugin from "./main";
@@ -25,8 +27,16 @@ interface DraftRange extends NoteDraft {
   endedWithCR?: boolean;
 }
 
+interface EditTarget extends OpenUIFence {
+  editor: EditorView;
+  note: MarkdownFileInfo;
+  file: NonNullable<MarkdownFileInfo["file"]>;
+  text: string;
+}
+
 export class NoteStreams {
   private active?: DraftRange;
+  private edit?: { target: EditTarget; controller: AbortController };
   private readonly editors = new Set<EditorView>();
   readonly extension = this.listenToEditors();
 
@@ -36,19 +46,75 @@ export class NoteStreams {
   ) {}
 
   get draft(): NoteDraft | undefined { return this.active; }
+  get running() { return !!(this.active || this.edit); }
 
   private editorView(editor: Editor) {
     return [...this.editors].find((view) => view.state.field(editorInfoField, false)?.editor === editor);
   }
 
   canStart(editor: Editor, note: MarkdownFileInfo) {
-    return !this.active && !!note.file && !!this.editorView(editor);
+    return !this.running && !!note.file && !!this.editorView(editor);
+  }
+
+  editTarget(editor: Editor, note: MarkdownFileInfo): EditTarget | undefined {
+    const view = this.editorView(editor);
+    if (this.running || !view || view.state.readOnly || !note.file) return;
+    const fence = findOpenUIFence(view.state.doc, view.state.selection.main.head);
+    if (fence) return { ...fence, editor: view, note, file: note.file, text: view.state.doc.sliceString(fence.from, fence.to) };
+  }
+
+  applyPatch(target: EditTarget, patch: string) {
+    const { editor, from, to, note, file } = target;
+    if (!this.editors.has(editor) || editor.state.readOnly || note.file !== file ||
+      editor.state.doc.sliceString(from, to) !== target.text) {
+      new Notice("The OpenUI block changed before the patch could be applied.");
+      return;
+    }
+    const source = mergeStatements(target.source, patch);
+    if (source === target.source) return;
+    const fence = fenceFor(source).text;
+    const line = editor.state.doc.lineAt(from).number - 1;
+    editor.dispatch({
+      changes: { from, to, insert: fence },
+      selection: EditorSelection.cursor(from + fence.length + (to < editor.state.doc.length ? 1 : 0)),
+      annotations: [isolateHistory.of("full"), Transaction.userEvent.of("input.openui.patch")],
+    });
+    this.refresh({ path: file.path, line, source }, false, true);
+  }
+
+  async streamPatch(target: EditTarget, prompt: string) {
+    if (this.running || !this.editors.has(target.editor) || target.note.file !== target.file ||
+      target.editor.state.doc.sliceString(target.from, target.to) !== target.text) {
+      new Notice("The OpenUI block changed before the patch request started.");
+      return;
+    }
+    const controller = new AbortController();
+    const edit = this.edit = { target, controller };
+    let patch = "";
+    try {
+      for await (const token of this.plugin.complete([
+        { role: "user", content: "Here is the current OpenUI program from my note." },
+        { role: "assistant", content: target.source },
+        { role: "user", content: prompt },
+      ], controller.signal, true)) patch += token;
+      if (!controller.signal.aborted && this.edit === edit) {
+        this.edit = undefined;
+        if (!patch.trim()) throw new Error("The response contained no OpenUI patch.");
+        this.applyPatch(target, patch);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        new Notice("OpenUI patch request failed. " + safeErrorMessage(error, this.plugin.settings.apiKey));
+      }
+    } finally {
+      if (this.edit === edit) this.edit = undefined;
+    }
   }
 
   async start(editor: Editor, note: MarkdownFileInfo, prompt: string) {
     const view = this.editorView(editor);
     const path = note.file?.path;
-    if (this.active || !path || !view || view.state.readOnly) {
+    if (this.running || !path || !view || view.state.readOnly) {
       new Notice("Open a Markdown editor to stream an OpenUI block.");
       return;
     }
@@ -83,6 +149,11 @@ export class NoteStreams {
   }
 
   cancel(finalize = false) {
+    if (this.edit) {
+      this.edit.controller.abort();
+      this.edit = undefined;
+      return true;
+    }
     if (!this.active) return false;
     this.active.controller.abort();
     if (finalize) this.finish(this.active);
@@ -154,20 +225,32 @@ export class NoteStreams {
     new Notice("OpenUI stopped streaming because the target block or note changed.");
   }
 
+  private trackPatch(update: ViewUpdate) {
+    const edit = this.edit;
+    if (!edit || edit.target.editor !== update.view || !update.docChanged) return;
+    const { target } = edit;
+    if (touches(update.changes, target.from, target.to)) {
+      this.cancel();
+      new Notice("OpenUI stopped editing because the target block changed.");
+      return;
+    }
+    target.from = update.changes.mapPos(target.from, 1);
+    target.to = update.changes.mapPos(target.to, -1);
+  }
+
   private listenToEditors() {
     const manager = this;
     return ViewPlugin.fromClass(class {
       constructor(private readonly view: EditorView) { manager.editors.add(view); }
 
       update(update: ViewUpdate) {
+        manager.trackPatch(update);
         const draft = manager.active;
         if (!draft || draft.editor !== this.view || !update.docChanged ||
           update.transactions.every((transaction) => transaction.isUserEvent("openui.draft"))) return;
 
         const to = draft.from + draft.fence.text.length;
-        let touchesDraft = false;
-        update.changes.iterChangedRanges((from, end) => { touchesDraft ||= from < to && end > draft.from; });
-        if (touchesDraft) {
+        if (touches(update.changes, draft.from, to)) {
           manager.interrupt(draft);
           return;
         }
@@ -183,7 +266,14 @@ export class NoteStreams {
       destroy() {
         manager.editors.delete(this.view);
         if (manager.active?.editor === this.view) manager.interrupt(manager.active);
+        if (manager.edit?.target.editor === this.view) manager.cancel();
       }
     });
   }
+}
+
+function touches(changes: ChangeDesc, start: number, end: number) {
+  let intersects = false;
+  changes.iterChangedRanges((from, to) => { intersects ||= from < end && to > start; });
+  return intersects;
 }

@@ -28,10 +28,14 @@ export class ConfirmWriteModal extends Modal {
 }
 
 export class PromptModal extends Modal {
-  constructor(app: App, private readonly submit: (prompt: string) => void) { super(app); }
+  constructor(
+    app: App,
+    private readonly submit: (prompt: string) => void,
+    private readonly labels = { title: "Ask into current note", input: "Prompt", submit: "Ask" },
+  ) { super(app); }
 
   onOpen() {
-    this.setTitle("Ask into current note");
+    this.setTitle(this.labels.title);
     const input = this.contentEl.createDiv("openui-prompt");
     let prompt = "";
     const run = (event?: KeyboardEvent) => {
@@ -41,15 +45,15 @@ export class PromptModal extends Modal {
       this.close();
       this.submit(prompt.trim());
     };
-    new Setting(input).setName("Prompt").addTextArea((field) => {
-      field.inputEl.setAttribute("aria-label", "Prompt");
+    new Setting(input).setName(this.labels.input).addTextArea((field) => {
+      field.inputEl.setAttribute("aria-label", this.labels.input);
       field.inputEl.addEventListener("keydown", run);
       field.onChange((value) => { prompt = value; });
       field.inputEl.focus();
     });
     new Setting(this.contentEl)
       .addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()))
-      .addButton((button) => button.setButtonText("Ask").setCta().onClick(() => run()));
+      .addButton((button) => button.setButtonText(this.labels.submit).setCta().onClick(() => run()));
   }
 
   onClose() { this.contentEl.empty(); }

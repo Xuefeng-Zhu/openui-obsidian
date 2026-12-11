@@ -1,4 +1,33 @@
 import type { Editor } from "obsidian";
+import type { Text } from "@codemirror/state";
+
+export interface OpenUIFence {
+  from: number;
+  to: number;
+  source: string;
+}
+
+export function findOpenUIFence(doc: Text, offset: number): OpenUIFence | undefined {
+  const cursorLine = doc.lineAt(offset).number;
+  let opening: { marker: string; line: number; from: number; body: number; openui: boolean } | undefined;
+  for (let number = 1; number <= doc.lines; number++) {
+    const line = doc.line(number);
+    if (!opening) {
+      if (number > cursorLine) return;
+      const match = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/.exec(line.text);
+      if (match && (match[1][0] === "~" || !match[2].includes("`"))) {
+        opening = { marker: match[1], line: number, from: line.from, body: line.to + 1, openui: match[2].trim() === "openui" };
+      }
+      continue;
+    }
+    const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line.text)?.[1];
+    if (!closing || closing[0] !== opening.marker[0] || closing.length < opening.marker.length) continue;
+    if (opening.openui && cursorLine >= opening.line && cursorLine <= number) {
+      return { from: opening.from, to: line.to, source: doc.sliceString(opening.body, Math.max(opening.body, line.from - 1)) };
+    }
+    opening = undefined;
+  }
+}
 
 export function fenceFor(source: string, prefix = "", suffix = "") {
   let size = 3;
