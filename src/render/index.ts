@@ -152,7 +152,7 @@ export class OpenUIRenderer {
     this.host = {
       app: options.app,
       owner: options.owner,
-      sourcePath: options.sourcePath,
+      get sourcePath() { return options.sourcePath; },
       document: container.ownerDocument,
       get view(): RendererView { return renderer.frame!.view; },
       report: (error) => this.renderErrors.push(error),
@@ -174,6 +174,8 @@ export class OpenUIRenderer {
       draw: (frame) => this.draw(frame),
     });
   }
+
+  setSourcePath(path: string) { this.options.sourcePath = path; }
 
   replace(source: string, streaming = false) { this.session.replace(source, streaming); }
   push(chunk: string) { this.session.push(chunk); }

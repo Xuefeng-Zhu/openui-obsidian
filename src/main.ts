@@ -1,17 +1,17 @@
 import {
-  Component, MarkdownRenderChild, MarkdownView, Notice, Plugin,
+  Component, MarkdownRenderChild, MarkdownView, Notice, Plugin, TFile,
   type MarkdownFileInfo, type MarkdownPostProcessorContext,
 } from "obsidian";
 import type { ViewUpdate } from "@codemirror/view";
 import { BuiltinActionType, type ActionEvent } from "@openuidev/lang-core";
 import { OpenUIRenderer, type RendererOptions } from "./render";
 import { webUrl } from "./render/dom";
-import { BlockStateStore, sourceHash } from "./state";
+import { BlockStateStore, indexBlockStateKeys, sourceHash } from "./state";
 import { ExtensionRegistry } from "./core/extensions";
 import { ConfirmWriteModal, PromptModal, SystemPromptModal } from "./modals";
 import { ChatView, chatViewType } from "./chat";
 import { createProgramParser } from "./core/program";
-import { findOpenUIFence, openUIFenceTags } from "./fence";
+import { findOpenUIFence, openUIFenceTags, replayFenceTag } from "./fence";
 import { streamCompletion, type ChatMessage } from "./llm";
 import { NoteStreams, type NoteDraft } from "./note-stream";
 import { ReplayGallery, recordings, replay, replayLabel, type Recording } from "./replay";
@@ -21,7 +21,7 @@ import { loadSettings, OpenUISettingTab, type OpenUISettings } from "./settings"
 
 export type { OpenUIApi } from "./core/extensions";
 
-type BlockLocation = { path: string; key: string; docId: string; line?: number };
+type BlockLocation = { path: string; key: string; docId: string; line?: number; legacyKey?: string };
 
 class OpenUIBlock extends Component {
   private readonly element: HTMLElement;
@@ -44,9 +44,9 @@ class OpenUIBlock extends Component {
   }
 
   onload() {
-    const { key, path } = this.location;
+    const { key, path, legacyKey } = this.location;
     // Capture the stored state once. In-progress changes already live in this runtime.
-    const initial = this.plugin.settings.persistState ? this.state.get(path, key) : undefined;
+    const initial = this.plugin.settings.persistState ? this.state.get(path, key, legacyKey) : undefined;
     this.registerDomEvent(this.element, "focusin", (event) => {
       if (event.target instanceof HTMLElement) this.focused = event.target;
     });
@@ -57,7 +57,10 @@ class OpenUIBlock extends Component {
       initialState: () => initial,
       callbacks: () => ({
         onAction: (event) => this.action(event),
-        onStateUpdate: (values) => { if (path && this.plugin.settings.persistState) this.state.set(path, key, values); },
+        onStateUpdate: (values) => {
+          const { path, key } = this.location;
+          if (path && this.plugin.settings.persistState) this.state.set(path, key, values);
+        },
       }),
     });
     if (this.isReplay) {
@@ -70,6 +73,11 @@ class OpenUIBlock extends Component {
       this.streaming = true;
     }
     this.renderer.replace(this.source, this.streaming);
+  }
+
+  rename(path: string) {
+    this.location.path = path;
+    this.renderer?.setSourcePath(path);
   }
 
   reattach(host: HTMLElement) {
@@ -196,6 +204,7 @@ export default class OpenUIPlugin extends Plugin {
   private readonly writeModals = new Set<ConfirmWriteModal>();
   private vaultRefresh?: ReturnType<typeof setTimeout>;
   private state!: BlockStateStore;
+  private stateIndex?: { note: string; keys: ReturnType<typeof indexBlockStateKeys> };
   private stopped = false;
   settings = loadSettings(undefined);
   private savedSettings?: OpenUISettings;
@@ -417,12 +426,18 @@ export default class OpenUIPlugin extends Plugin {
     this.registerEvent(this.app.metadataCache.on("resolved", this.refreshVaultQueries));
     this.registerEvent(this.app.vault.on("create", this.refreshVaultQueries));
     this.registerEvent(this.app.vault.on("modify", this.refreshVaultQueries));
-    this.registerEvent(this.app.vault.on("rename", this.refreshVaultQueries));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      if (file instanceof TFile) {
+        this.state.rename(oldPath, file.path);
+        for (const block of this.blocks.values()) if (block.location.path === oldPath) block.rename(file.path);
+      }
+      this.refreshVaultQueries();
+    }));
     this.registerEvent(this.app.vault.on("delete", this.refreshVaultQueries));
     for (const tag of openUIFenceTags) {
       this.registerMarkdownCodeBlockProcessor(tag, (source, el, context) => this.processBlock(source, el, context));
     }
-    this.registerMarkdownCodeBlockProcessor("openui-stream", (source, el, context) => this.processBlock(source, el, context, true));
+    this.registerMarkdownCodeBlockProcessor(replayFenceTag, (source, el, context) => this.processBlock(source, el, context, true));
     this.addCommand({
       id: "reset-note-state",
       name: "Reset OpenUI state in current note",
@@ -455,7 +470,7 @@ export default class OpenUIPlugin extends Plugin {
   }
 
   private processBlock(source: string, el: HTMLElement, context: MarkdownPostProcessorContext, replayBlock = false) {
-    const location = this.locationOf(source, el, context);
+    const location = this.locationOf(source, el, context, replayBlock);
     const current = this.blocks.get(el);
     const matches = (block: OpenUIBlock | undefined): block is OpenUIBlock => !!block &&
       block.location.path === location.path && block.location.docId === location.docId && block.isReplay === replayBlock;
@@ -489,10 +504,19 @@ export default class OpenUIPlugin extends Plugin {
     else block.update(source);
   }
 
-  private locationOf(source: string, el: HTMLElement, context: MarkdownPostProcessorContext): BlockLocation {
+  private locationOf(source: string, el: HTMLElement, context: MarkdownPostProcessorContext, replay: boolean): BlockLocation {
     const { sourcePath: path, docId } = context;
     const section = context.getSectionInfo(el);
-    if (section && section.lineStart >= 0) return { path, docId, line: section.lineStart, key: "line:" + section.lineStart };
+    if (section && section.lineStart >= 0) {
+      const { lineStart: line, text: note } = section;
+      if (this.stateIndex?.note !== note) this.stateIndex = { note, keys: indexBlockStateKeys(note) };
+      const fence = this.stateIndex.keys.get(line);
+      const legacyKey = "line:" + line;
+      if (fence && fence.replay === replay && fence.source === source.replace(/\r\n/g, "\n").trim()) {
+        return { path, docId, line, key: fence.key, legacyKey };
+      }
+      return { path, docId, line, key: legacyKey };
+    }
 
     const hash = sourceHash(source);
     const siblings = new Set(Array.from(this.blocks.values())

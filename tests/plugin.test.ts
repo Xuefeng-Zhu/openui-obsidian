@@ -24,7 +24,7 @@ async function loadPlugin(app = new App()) {
   return { plugin, mock, app, process: mock.codeBlocks.get("openui")! };
 }
 
-function context(path: string, line: number | null, docId = "doc") {
+function context(path: string, line: number | null, docId = "doc", text = "") {
   const owner = new Component();
   owner.load();
   disposables.push(() => owner.unload());
@@ -32,7 +32,7 @@ function context(path: string, line: number | null, docId = "doc") {
     docId,
     sourcePath: path,
     frontmatter: null,
-    getSectionInfo: () => line === null ? null : { text: "", lineStart: line, lineEnd: line + 5 },
+    getSectionInfo: () => line === null ? null : { text, lineStart: line, lineEnd: line + 5 },
     addChild: (child: unknown) => { owner.addChild(child as Component); },
     owner,
   };
@@ -120,6 +120,66 @@ describe("Obsidian code blocks", () => {
     expect(await reloaded.mock.loadData()).toEqual({
       version: 1, files: { [other]: { "line:0": { $note: "Independent" } } },
     });
+  });
+
+  it("migrates line-based state and restores it after a closed note moves down", async () => {
+    const path = "Migrated.md";
+    const note = "```openui\n" + program + "\n```";
+    const first = await loadPlugin();
+    const file = await first.app.vault.create(path, note);
+    await first.mock.saveData({ version: 1, files: { [path]: { "line:0": { $note: "Legacy" } } } });
+    first.plugin.unload();
+
+    const { process, mock } = await loadPlugin(first.app);
+    const el = container();
+    const original = context(path, 0, "original", note);
+    process(program, el, original);
+    expect(el.querySelector("input")?.value).toBe("Legacy");
+    original.owner.unload();
+    await flush();
+    const saved = z.object({ files: z.record(z.string(), z.record(z.string(), z.unknown())) })
+      .parse(await mock.loadData());
+    expect(saved.files[path]).not.toHaveProperty("line:0");
+    expect(Object.values(saved.files[path])).toEqual([{ $note: "Legacy" }]);
+
+    const moved = "# Heading\n\n" + note;
+    await first.app.vault.modify(file, moved);
+    process(program, el, context(path, 2, "reopened", moved));
+    expect(el.querySelector("input")?.value).toBe("Legacy");
+  });
+
+  it("restores identical fences separately after moving and renaming the note", async () => {
+    const { app, process, plugin } = await loadPlugin();
+    const note = "```openui\n" + program + "\n```";
+    const secondLine = note.split("\n").length + 1;
+    const before = note + "\n\n" + note;
+    const file = await app.vault.create("Old.md", before);
+    const first = container();
+    const second = container();
+    const firstContext = context(file.path, 0, "original", before);
+    const secondContext = context(file.path, secondLine, "original", before);
+    process(program, second, secondContext);
+    process(program, first, firstContext);
+    enter(first.querySelector("input")!, "First");
+    enter(second.querySelector("input")!, "Second");
+    await flush();
+
+    const oldPath = file.path;
+    await app.vault.rename(file, "Renamed.md");
+    enter(second.querySelector("input")!, "Second after rename");
+    firstContext.owner.unload();
+    secondContext.owner.unload();
+    const after = "# Heading\n\n" + before;
+    await app.vault.modify(file, after);
+    await flush();
+    plugin.unload();
+
+    const reloaded = await loadPlugin(app);
+    reloaded.process(program, first, context(file.path, 2, "reopened", after));
+    reloaded.process(program, second, context(file.path, secondLine + 2, "reopened", after));
+    expect(first.querySelector("input")?.value).toBe("First");
+    expect(second.querySelector("input")?.value).toBe("Second after rename");
+    expect(await reloaded.mock.loadData()).not.toHaveProperty(["files", oldPath]);
   });
 
   it("uses independent fallback identities for identical blocks and releases removed render children", async () => {
