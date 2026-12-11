@@ -1,5 +1,5 @@
 import {
-  createLibrary, defineAction, defineComponent, generatePrompt,
+  BuiltinActionType, createLibrary, defineAction, defineComponent, generatePrompt,
   type ActionEvent, type Library, type ToolSpec,
 } from "@openuidev/lang-core";
 import type { App } from "obsidian";
@@ -59,6 +59,9 @@ export class ExtensionRegistry {
     },
     registerAction: (name: string, handler: ActionHandler, options?: { schema?: z.ZodObject; description?: string }) => {
       this.checkName(name);
+      if (Object.values<string>(BuiltinActionType).includes(name)) {
+        throw new Error("OpenUI reserves the action name " + name + ".");
+      }
       const def = defineAction({ name, params: options?.schema ?? z.object({}), description: options?.description ?? name });
       return this.register(this.actions, name, { def, handler });
     },
@@ -157,3 +160,5 @@ export class ExtensionRegistry {
     };
   }
 }
+
+export type OpenUIApi = ExtensionRegistry["api"];

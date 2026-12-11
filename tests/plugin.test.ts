@@ -205,11 +205,48 @@ go = Button("Run action", @SampleAction($label))`, el, context("Demo.md", 0));
     }), expect.objectContaining({ sourcePath: "Demo.md", state: { $label: "Live" } }));
 
     removeAction();
+    el.querySelector<HTMLButtonElement>('[data-statement="go"] button')!.click();
+    await flush();
+    expect(action).toHaveBeenCalledOnce();
     removeTool();
     removeComponent();
     expect(el.querySelector("h3")).toBeNull();
     expect(plugin.systemPrompt).not.toMatch(/SampleAction|SamplePanel|sample_data/);
     expect(el.querySelector(".openui-diagnostics")?.textContent).toContain("unknown-component");
+  });
+
+  it("unregisters mutation tools and keeps newer registrations when an old disposer runs again", async () => {
+    const { plugin, process } = await loadPlugin();
+    const { z } = await import("zod/v4");
+    const run = vi.fn();
+    const tool = { schema: z.object({ label: z.string() }), description: "Record a label.", kind: "mutation", run } as const;
+    expect(() => plugin.api.registerAction("continue_conversation", vi.fn())).toThrow("reserves the action name");
+    expect(() => plugin.api.registerAction("OpenUrl", vi.fn())).toThrow();
+    const dispose = plugin.api.registerTool("record_label", tool);
+    expect(() => plugin.api.registerTool("record_label", tool)).toThrow("already registered");
+    const el = container();
+    const ctx = context("Demo.md", 0);
+    const code = `root = Stack([Button("Record", @Run(save))])
+save = Mutation("record_label", {label: "Keep"})`;
+    const click = () => el.querySelector<HTMLButtonElement>('[data-component="Button"] button')!.click();
+    process(code.replace('"Keep"', '42'), el, ctx);
+    click();
+    await vi.waitFor(() => expect(el.textContent).toContain("Invalid arguments for record_label"));
+    expect(run).not.toHaveBeenCalled();
+
+    dispose();
+    expect(plugin.systemPrompt).not.toContain("record_label");
+    process(code, el, ctx);
+    click();
+    await vi.waitFor(() => expect(el.textContent).toContain("Mutation save failed"));
+    expect(run).not.toHaveBeenCalled();
+
+    const disposeReplacement = plugin.api.registerTool("record_label", tool);
+    dispose();
+    expect(plugin.systemPrompt).toContain("record_label(label: string)");
+    click();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledWith({ label: "Keep" }));
+    disposeReplacement();
   });
 
   it("blocks mutation tools invoked through Query, including computed names", async () => {

@@ -16,6 +16,8 @@ import { streamInBatches } from "./stream";
 import { registerVaultTools } from "./vault-tools";
 import { loadSettings, OpenUISettingTab, type OpenUISettings } from "./settings";
 
+export type { OpenUIApi } from "./core/extensions";
+
 type BlockLocation = { path: string; key: string; docId: string; line?: number };
 
 class OpenUIBlock extends MarkdownRenderChild {
