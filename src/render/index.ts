@@ -170,7 +170,9 @@ export class OpenUIRenderer {
 
   private showDiagnostics(errors: OpenUIError[]) {
     this.diagnostic.hidden = errors.length === 0;
-    setText(this.summary, errors.length + (errors.length === 1 ? " OpenUI diagnostic" : " OpenUI diagnostics"));
+    if (this.diagnostic.hidden) this.diagnostic.open = false;
+    setText(this.summary, this.diagnostic.hidden ? "" :
+      errors.length + (errors.length === 1 ? " OpenUI diagnostic" : " OpenUI diagnostics"));
     this.diagnosticItems.update(errors);
   }
 

@@ -102,10 +102,24 @@ describe("Obsidian code blocks", () => {
     process(program.replace("TextContent($note)", 'TextContent("Changed")'), el, ctx);
     expect(el.querySelector("input")).toBe(input);
     expect(el.querySelector('[data-statement="echo"]')?.textContent).toBe("Changed");
-    process("root = UnknownComponent()", el, ctx);
+    process(program.replace("note, echo", "note, echo, bad") + "\nbad = UnknownComponent()", el, ctx);
     const details = el.querySelector<HTMLDetailsElement>("details.openui-diagnostics")!;
+    const summary = details.querySelector("summary")!;
+    expect(el.querySelector(".openui-content")?.nextElementSibling).toBe(details);
     expect(details.hidden).toBe(false);
     expect(details.open).toBe(false);
-    expect(details.textContent).toContain("unknown-component");
+    expect(summary.textContent).toBe("1 OpenUI diagnostic");
+    summary.click();
+    expect(details.open).toBe(true);
+    expect(details.querySelector("li code")?.textContent).toBe("unknown-component");
+    expect(details.querySelector("li span")?.textContent).toContain("bad");
+    expect(details.querySelector("li .openui-hint")?.textContent).toContain("Available components");
+    expect(el.querySelector("input")).toBe(input);
+
+    process(program, el, ctx);
+    expect(details.hidden).toBe(true);
+    expect(details.open).toBe(false);
+    expect(details.querySelector("li")).toBeNull();
+    expect(el.querySelector("input")).toBe(input);
   });
 });
