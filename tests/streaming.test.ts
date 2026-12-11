@@ -30,6 +30,61 @@ describe("Native streaming reconciliation", () => {
     observer.disconnect();
   });
 
+  it("preserves inline and repeated nodes when omitted references resolve", () => {
+    const { el, renderer } = mounted = mountRenderer();
+    renderer.push('root = Stack([late, Text("text", "Inline"), kept, late, kept, missing])\n');
+    renderer.push('kept = Text("text", "Kept")\n');
+    const stack = el.querySelector(".openui-stack")!;
+    const [inline, first, second] = stack.children;
+    expect(Array.from(stack.children, (node) => node.textContent)).toEqual(["Inline", "Kept", "Kept"]);
+    expect(first).not.toBe(second);
+
+    const observer = new MutationObserver(() => {});
+    observer.observe(stack, { childList: true });
+    renderer.push('late = Text("text", "Now ready")\n');
+    expect(Array.from(stack.children, (node) => node.textContent)).toEqual(["Now ready", "Inline", "Kept", "Now ready", "Kept"]);
+    expect(stack.children[1]).toBe(inline);
+    expect(stack.children[2]).toBe(first);
+    expect(stack.children[4]).toBe(second);
+    const changes = observer.takeRecords();
+    expect(changes.flatMap((record) => Array.from(record.addedNodes))).toEqual([stack.children[0], stack.children[3]]);
+    expect(changes.flatMap((record) => Array.from(record.removedNodes))).toEqual([]);
+    renderer.end();
+    expect(observer.takeRecords()).toEqual([]);
+    expect(stack.children).toHaveLength(5);
+    observer.disconnect();
+  });
+
+  it("produces the batch DOM after the last chunk, including a late code fence", () => {
+    const streamed = mounted = mountRenderer();
+    const chunks = [
+      "Generating the report\n", "```openui\nroot = Stack([first, last])\n",
+      'last = TextContent("Second")\nfirst = TextContent("Fir', 'st")\n```',
+    ];
+    for (const chunk of chunks) streamed.renderer.push(chunk);
+    const status = streamed.el.querySelector('[role="status"]')!;
+    const content = streamed.el.querySelector(".openui-content")!;
+    const root = content.firstElementChild;
+    const last = content.querySelector('[data-statement="last"]');
+    expect(status.textContent).toBe("Rendering OpenUI…");
+    expect(content.getAttribute("aria-busy")).toBe("true");
+    streamed.renderer.end();
+    expect(content.firstElementChild).toBe(root);
+    expect(content.querySelector('[data-statement="last"]')).toBe(last);
+    expect(content.textContent).toBe("FirstSecond");
+    expect(status.textContent).toBe("");
+    expect(content.hasAttribute("aria-busy")).toBe(false);
+
+    const batch = mountRenderer();
+    try {
+      batch.renderer.replace(chunks.join(""));
+      expect(content.isEqualNode(batch.el.querySelector(".openui-content"))).toBe(true);
+      expect(streamed.renderer.state).toEqual(batch.renderer.state);
+    } finally {
+      batch.dispose();
+    }
+  });
+
   it("retains field edits, focus, and selection during streaming and statement reordering", async () => {
     const { el, renderer } = mounted = mountRenderer();
     renderer.push('root = Stack([label, field])\n$field = "one"\nlabel = TextContent($field)\nfield = Input("field", null, "text", null, $field)\n');
