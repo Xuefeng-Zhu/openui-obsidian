@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { isolateHistory } from "@codemirror/commands";
+import { isolateHistory, undoDepth } from "@codemirror/commands";
 import { reactive } from "@openuidev/lang-core/runtime";
 import type { App as ObsidianApp } from "obsidian";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1033,6 +1033,55 @@ sections = Accordion([AccordionItem("one", "One", [TextContent("First body")]),
         expect(editor.getValue()).toBe(markdown);
       }
     });
+
+  it.each([
+    ["root = a ?", "unfinished statement"],
+    ["root = 1", "no usable entry"],
+    ["root = Stack([a])", "remove b without an explicit deletion"],
+    ['a = TextContent("Changed")\nb =', "unfinished statement"],
+    ['a = TextContent($x ? "yes" :)', "unfinished statement"],
+  ])("rejects a stopped generated edit before changing the document or history (%s)", async (patch, detail) => {
+    const { plugin, app } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only" });
+    const source = 'root = Stack([a, b])\na = TextContent("A")\nb = TextContent("B")';
+    const markdown = "```openui\n" + source + "\n```\n";
+    const { editor, note } = await openEditor(app, "Patch.md", markdown);
+    editor.cm.dispatch({ changes: { from: 0, insert: "Before\n" }, annotations: isolateHistory.of("full") });
+    const historyBefore = undoDepth(editor.cm.state);
+    editor.setCursor({ line: 2, ch: 0 });
+    const target = plugin.noteStreams.editTarget(...[editor, note] as unknown as Parameters<typeof plugin.noteStreams.editTarget>)!;
+    const network = provider();
+    const task = plugin.noteStreams.streamPatch(target, "Change A");
+    await vi.waitFor(() => expect(network.request).toHaveBeenCalledOnce());
+    network.send(patch);
+    network.finish("stop", true);
+    await task;
+    expect(editor.getValue()).toBe("Before\n" + markdown);
+    expect(undoDepth(editor.cm.state)).toBe(historyBefore);
+    expect(Array.from(document.querySelectorAll(".notice"), (notice) => notice.textContent).join("\n")).toContain(detail);
+    expect(editor.undo()).toBe(true);
+    expect(editor.getValue()).toBe(markdown);
+  });
+
+  it("accepts a generated partial patch with an explicit deletion", async () => {
+    const { plugin, app } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only" });
+    const source = 'root = Stack([a, b])\na = TextContent("A")\nb = TextContent("B")';
+    const markdown = "```openui\n" + source + "\n```\n";
+    const { editor, note } = await openEditor(app, "Patch.md", markdown);
+    editor.setCursor({ line: 2, ch: 0 });
+    const target = plugin.noteStreams.editTarget(...[editor, note] as unknown as Parameters<typeof plugin.noteStreams.editTarget>)!;
+    const network = provider();
+    const task = plugin.noteStreams.streamPatch(target, "Change A and delete B");
+    await vi.waitFor(() => expect(network.request).toHaveBeenCalledOnce());
+    network.send('a = TextContent(true ? "New" : "Old")\nb = null');
+    network.finish();
+    await task;
+    expect(editor.getValue()).toContain('a = TextContent(true ? "New" : "Old")');
+    expect(editor.getValue()).not.toContain('b = TextContent("B")');
+    expect(editor.undo()).toBe(true);
+    expect(editor.getValue()).toBe(markdown);
+  });
 
   it("rolls back a token-limited note draft without adding an undo step", async () => {
     const { plugin, app } = await loadPlugin();

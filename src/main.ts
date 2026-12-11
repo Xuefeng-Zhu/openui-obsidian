@@ -284,9 +284,11 @@ export default class OpenUIPlugin extends Plugin {
     }
   }
 
-  isIncomplete(source: string) {
-    return createProgramParser(this.extensions.library).parse(source).meta.incomplete;
+  parseProgram(source: string) {
+    return createProgramParser(this.extensions.library).parse(source);
   }
+
+  isIncomplete(source: string) { return this.parseProgram(source).meta.incomplete; }
 
   get systemPrompt() { return this.extensions.library.prompt(); }
 

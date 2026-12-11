@@ -3,6 +3,7 @@ import { isolateHistory } from "@codemirror/commands";
 import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 import { editorInfoField, Notice, type Editor, type MarkdownFileInfo } from "obsidian";
 import { mergeStatements } from "@openuidev/lang-core";
+import { checkGeneratedPatch } from "./core/patch";
 import { fenceFor, fencePadding, findOpenUIFence, type OpenUIFence } from "./fence";
 import { IncompleteCompletion, safeErrorMessage } from "./llm";
 import { streamInBatches } from "./stream";
@@ -63,7 +64,7 @@ export class NoteStreams {
     if (fence) return { ...fence, editor: view, note, file: note.file, text: view.state.doc.sliceString(fence.from, fence.to) };
   }
 
-  applyPatch(target: EditTarget, patch: string) {
+  applyPatch(target: EditTarget, patch: string, generated = false) {
     const { editor, from, to, note, file } = target;
     if (!this.editors.has(editor) || editor.state.readOnly || note.file !== file ||
       editor.state.doc.sliceString(from, to) !== target.text) {
@@ -71,6 +72,10 @@ export class NoteStreams {
       return;
     }
     const source = mergeStatements(target.source, patch);
+    if (generated) {
+      const error = checkGeneratedPatch(target.source, patch, source, (text) => this.plugin.parseProgram(text));
+      if (error) throw new IncompleteCompletion("stop", error);
+    }
     if (source === target.source) return;
     const fence = fenceFor(source, "", "", target.tag).text;
     const line = editor.state.doc.lineAt(from).number - 1;
@@ -100,8 +105,7 @@ export class NoteStreams {
       if (!controller.signal.aborted && this.edit === edit) {
         this.edit = undefined;
         if (!patch.trim()) throw new Error("The response contained no OpenUI patch.");
-        this.checkCompletion(patch);
-        this.applyPatch(target, patch);
+        this.applyPatch(target, patch, true);
       }
     } catch (error) {
       if (!controller.signal.aborted) {
