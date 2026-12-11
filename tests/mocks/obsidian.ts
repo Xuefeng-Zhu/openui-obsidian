@@ -1,5 +1,8 @@
+import { EditorState, StateField, type Extension } from "@codemirror/state";
+import { history, redo, undo } from "@codemirror/commands";
+import { EditorView } from "@codemirror/view";
 import type {
-  CachedMetadata, Command, MarkdownPostProcessorContext, PluginManifest, RequestUrlParam,
+  CachedMetadata, Command, EditorPosition, EditorTransaction, MarkdownPostProcessorContext, PluginManifest, RequestUrlParam,
   RequestUrlResponsePromise, ViewState,
 } from "obsidian";
 
@@ -192,6 +195,7 @@ export class Workspace extends Events {
   private readonly leaves = new Set<WorkspaceLeaf>();
   private activeLeaf: WorkspaceLeaf | null = null;
   readonly factories = new Map<string, (leaf: WorkspaceLeaf) => ItemView>();
+  readonly editorExtensions: Extension[] = [];
   constructor(readonly app: App) { super(); }
   getLeaf(_newLeaf?: boolean | string) {
     const leaf = new WorkspaceLeaf(this);
@@ -245,10 +249,46 @@ export abstract class ItemView extends Component {
 }
 
 export class MarkdownView extends ItemView {
-  editor?: unknown;
+  editor?: MockEditor;
   get file() { return this.leaf.file; }
   getViewType() { return "markdown"; }
   getDisplayText() { return this.file?.name ?? "Markdown"; }
+  onload() {
+    this.editor = new MockEditor(this, this.leaf.workspace.editorExtensions, this.contentEl);
+  }
+  onunload() { this.editor?.cm.destroy(); }
+}
+
+export const editorInfoField = StateField.define<MarkdownView | null>({
+  create: () => null,
+  update: (value) => value,
+});
+
+class MockEditor {
+  readonly cm: EditorView;
+  constructor(note: MarkdownView, extensions: Extension[], parent: HTMLElement) {
+    this.cm = new EditorView({
+      parent, state: EditorState.create({ extensions: [editorInfoField.init(() => note), history(), extensions] }),
+    });
+  }
+  getValue() { return this.cm.state.doc.toString(); }
+  getCursor() { return this.offsetToPos(this.cm.state.selection.main.head); }
+  posToOffset(pos: EditorPosition) { return this.cm.state.doc.line(pos.line + 1).from + pos.ch; }
+  offsetToPos(offset: number) {
+    const line = this.cm.state.doc.lineAt(offset);
+    return { line: line.number - 1, ch: offset - line.from };
+  }
+  setValue(source: string) {
+    this.cm.dispatch({ changes: { from: 0, to: this.cm.state.doc.length, insert: source } });
+  }
+  setCursor(pos: EditorPosition) { this.cm.dispatch({ selection: { anchor: this.posToOffset(pos) } }); }
+  transaction(tx: EditorTransaction) {
+    this.cm.dispatch({ changes: tx.changes?.map(({ from, to, text }) => ({
+      from: this.posToOffset(from), to: to && this.posToOffset(to), insert: text,
+    })) });
+  }
+  undo() { return undo(this.cm); }
+  redo() { return redo(this.cm); }
 }
 
 type Processor = (source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => void | Promise<void>;
@@ -280,6 +320,10 @@ export class Plugin extends Component {
     this.commands.set(command.id, command);
     this.register(() => this.commands.delete(command.id));
     return command;
+  }
+  registerEditorExtension(extension: Extension) {
+    this.app.workspace.editorExtensions.push(extension);
+    this.register(() => this.app.workspace.editorExtensions.splice(this.app.workspace.editorExtensions.indexOf(extension), 1));
   }
   registerView(type: string, factory: (leaf: WorkspaceLeaf) => ItemView) {
     this.app.workspace.factories.set(type, factory);

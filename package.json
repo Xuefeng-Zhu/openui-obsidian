@@ -13,6 +13,7 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
     "@types/node": "^22.0.0",
     "esbuild": "0.28.2",
     "jsdom": "26.1.0",

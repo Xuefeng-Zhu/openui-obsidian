@@ -8,10 +8,10 @@ export function fenceFor(source: string, prefix = "", suffix = "") {
   return { opening, text: opening + source + (source.endsWith("\n") ? "" : "\n") + backticks + suffix };
 }
 
-export function fencePadding(doc: string, offset: number) {
+export function fencePadding(doc: string, offset: number, trailingLine = false) {
   return {
     prefix: offset === 0 || doc[offset - 1] === "\n" ? "" : "\n",
-    suffix: offset === doc.length || doc[offset] === "\n" ? "" : "\n",
+    suffix: trailingLine || (offset !== doc.length && doc[offset] !== "\n") ? "\n" : "",
   };
 }
 

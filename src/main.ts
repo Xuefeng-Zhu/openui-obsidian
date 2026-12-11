@@ -7,16 +7,18 @@ import { OpenUIRenderer, type RendererOptions } from "./render";
 import { webUrl } from "./render/dom";
 import { BlockStateStore, sourceHash } from "./state";
 import { ExtensionRegistry } from "./core/extensions";
-import { ConfirmWriteModal, SystemPromptModal } from "./modals";
+import { ConfirmWriteModal, PromptModal, SystemPromptModal } from "./modals";
 import { ChatView, chatViewType } from "./chat";
 import { streamCompletion, type ChatMessage } from "./llm";
+import { NoteStreams, type NoteDraft } from "./note-stream";
 import { registerVaultTools } from "./vault-tools";
 import { loadSettings, OpenUISettingTab, type OpenUISettings } from "./settings";
 
-type BlockLocation = { path: string; key: string; docId: string };
+type BlockLocation = { path: string; key: string; docId: string; line?: number };
 
 class OpenUIBlock extends MarkdownRenderChild {
   private renderer?: OpenUIRenderer;
+  private streaming = false;
 
   constructor(
     el: HTMLElement,
@@ -40,13 +42,25 @@ class OpenUIBlock extends MarkdownRenderChild {
         onStateUpdate: (values) => { if (path && this.plugin.settings.persistState) this.state.set(path, key, values); },
       }),
     });
-    this.renderer.replace(this.source);
+    const draft = this.plugin.noteStreams.draft;
+    if (draft && this.matchesDraft(draft)) this.update(draft.source, true);
+    else this.renderer.replace(this.source);
   }
 
-  update(source: string) {
-    if (this.source === source) return;
+  matchesDraft(draft: NoteDraft) {
+    return this.location.path === draft.path &&
+      (this.location.line === undefined ? this.source.trim() === draft.source.trim() : this.location.line === draft.line);
+  }
+
+  update(source: string, streaming = false) {
+    if (this.source === source && this.streaming === streaming) return;
     this.source = source;
-    this.renderer?.replace(source);
+    this.streaming = streaming;
+    this.renderer?.replace(source, streaming);
+  }
+
+  refreshDraft(draft: NoteDraft, streaming: boolean, publish: boolean) {
+    if (this.matchesDraft(draft)) this.update(publish ? draft.source : this.source, streaming);
   }
 
   reset() {
@@ -83,6 +97,10 @@ export default class OpenUIPlugin extends Plugin {
   private writes = Promise.resolve();
   private openingChat?: Promise<ChatView | undefined>;
   private promptModal?: SystemPromptModal;
+  private askModal?: PromptModal;
+  readonly noteStreams = new NoteStreams(this, (draft, streaming, publish) => {
+    for (const block of this.blocks.values()) block.refreshDraft(draft, streaming, publish);
+  });
 
   get noteEditor(): MarkdownFileInfo | undefined {
     const { workspace } = this.app;
@@ -214,6 +232,27 @@ export default class OpenUIPlugin extends Plugin {
     this.addSettingTab(new OpenUISettingTab(this));
     this.registerView(chatViewType, (leaf) => new ChatView(leaf, this));
     this.addRibbonIcon("messages-square", "OpenUI: Open chat", () => { void this.openChat(); });
+    this.registerEditorExtension(this.noteStreams.extension);
+    this.addCommand({
+      id: "ask-into-note", name: "Ask into current note",
+      editorCheckCallback: (checking, editor, note) => {
+        if (!this.noteStreams.canStart(editor, note)) return false;
+        if (!checking) {
+          this.askModal?.close();
+          const target = note.file;
+          this.askModal = new PromptModal(this.app, (prompt) => {
+            if (note.file === target) void this.noteStreams.start(editor, note, prompt);
+            else new Notice("The target note changed before the OpenUI request started.");
+          });
+          this.askModal.open();
+        }
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "cancel-note-stream", name: "Cancel stream into note",
+      checkCallback: (checking) => checking ? !!this.noteStreams.draft : this.noteStreams.cancel(),
+    });
     this.addCommand({ id: "open-chat", name: "Open chat", callback: () => { void this.openChat(); } });
     this.addCommand({
       id: "show-system-prompt", name: "Show system prompt", callback: () => {
@@ -248,6 +287,8 @@ export default class OpenUIPlugin extends Plugin {
     this.stopped = true;
     clearTimeout(this.vaultRefresh);
     this.promptModal?.close();
+    this.askModal?.close();
+    this.noteStreams.cancel(true);
     for (const leaf of this.app.workspace.getLeavesOfType(chatViewType)) leaf.detach();
     for (const modal of this.writeModals) modal.close();
     for (const block of this.blocks.values()) block.unload();
@@ -258,7 +299,9 @@ export default class OpenUIPlugin extends Plugin {
   private processBlock(source: string, el: HTMLElement, context: MarkdownPostProcessorContext) {
     const current = this.blocks.get(el);
     if (current?.location.path === context.sourcePath) {
-      current.update(source);
+      const draft = this.noteStreams.draft;
+      if (draft && current.matchesDraft(draft)) current.update(draft.source, true);
+      else current.update(source);
       return;
     }
     current?.unload();
@@ -273,7 +316,7 @@ export default class OpenUIPlugin extends Plugin {
   private locationOf(source: string, el: HTMLElement, context: MarkdownPostProcessorContext): BlockLocation {
     const { sourcePath: path, docId } = context;
     const section = context.getSectionInfo(el);
-    if (section && section.lineStart >= 0) return { path, docId, key: "line:" + section.lineStart };
+    if (section && section.lineStart >= 0) return { path, docId, line: section.lineStart, key: "line:" + section.lineStart };
 
     const hash = sourceHash(source);
     const siblings = new Set(Array.from(this.blocks.values())

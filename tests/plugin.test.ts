@@ -2,7 +2,7 @@ import type { App as ObsidianApp } from "obsidian";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import manifest from "../manifest.json";
 import OpenUIPlugin from "../src/main";
-import { App, Component, type Plugin } from "./mocks/obsidian";
+import { App, Component, MarkdownView, type Plugin } from "./mocks/obsidian";
 import { enter, flush } from "./render-helper";
 
 const program = `root = Stack([note, echo])
@@ -318,5 +318,98 @@ describe("OpenUI chat pane", () => {
     [...pane.querySelectorAll("button")].find((el) => el.textContent === "Send")!.click();
     await vi.waitFor(() => expect(pane.querySelector('[aria-live="polite"]')?.textContent).toContain("Error — HTTP 401"));
     expect(pane.textContent).not.toContain("test-only");
+  });
+});
+
+describe("streaming into a Markdown editor", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  async function openEditor(app: App, path: string, source: string) {
+    const leaf = app.workspace.getLeaf();
+    await leaf.openFile(await app.vault.create(path, source));
+    const note = new MarkdownView(leaf);
+    leaf.view = note;
+    note.load();
+    const editor = note.editor!;
+    editor.setValue(source);
+    disposables.push(() => leaf.detach());
+    return { editor, note };
+  }
+
+  function provider() {
+    const encoder = new TextEncoder();
+    let response!: ReadableStreamDefaultController<Uint8Array>;
+    const request = vi.fn<typeof fetch>().mockImplementation(async () => new Response(new ReadableStream({
+      start(controller) { response = controller; },
+    })));
+    vi.stubGlobal("fetch", request);
+    return {
+      request,
+      send(content: string) {
+        response.enqueue(encoder.encode("data: " + JSON.stringify({ choices: [{ delta: { content } }] }) + "\n\n"));
+      },
+      finish() { response.enqueue(encoder.encode("data: [DONE]\n\n")); },
+    };
+  }
+
+  it("opens the editor prompt, renders a partial fence, preserves other edits, and undoes the completed fence together", async () => {
+    const { plugin, mock, process, app } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only", renderThrottleMs: 0 });
+    const { note, editor } = await openEditor(app, "Draft.md", "Before\nAfter");
+    editor.setCursor({ line: 1, ch: 0 });
+    const network = provider();
+    const ask = mock.commands.get("ask-into-note")!.editorCheckCallback!;
+    const targets = [editor, note] as unknown as Parameters<typeof ask> extends [boolean, ...infer T] ? T : never;
+    expect(ask(true, ...targets)).toBe(true);
+    expect(ask(false, ...targets)).toBe(true);
+    const dialog = document.querySelector('[role="dialog"]')!;
+    enter(dialog.querySelector("textarea")!, "Build a counter");
+    [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Ask")!.click();
+    await vi.waitFor(() => expect(network.request).toHaveBeenCalledOnce());
+    expect(editor.getValue()).toBe("Before\n```openui\n\n```\nAfter");
+
+    const code = 'root = Stack([title, controls])\ntitle = TextContent("Counter")';
+    network.send(code);
+    await vi.waitFor(() => expect(editor.getValue()).toContain(code));
+    const el = container();
+    process(code, el, context("Draft.md", 1));
+    expect(el.querySelector('[data-statement="title"]')?.textContent).toBe("Counter");
+    expect(el.querySelector('[role="status"]')?.textContent).toBe("Rendering OpenUI…");
+
+    editor.cm.dispatch({ changes: { from: 0, insert: "Intro\n" } });
+    network.send('\r\ncontrols = Button("Go", @ToAssistant("Continue"))');
+    network.finish();
+    await vi.waitFor(() => expect(plugin.noteStreams.draft).toBeUndefined());
+    expect(editor.getValue()).toBe("Intro\nBefore\n```openui\n" + code +
+      '\ncontrols = Button("Go", @ToAssistant("Continue"))\n```\nAfter');
+    expect(editor.undo()).toBe(true);
+    expect(editor.getValue()).toBe("Intro\nBefore\nAfter");
+    expect(editor.redo()).toBe(true);
+    expect(editor.getValue()).toContain(code);
+  });
+
+  it("cancels streaming, leaves the partial fence intact, and inserts a chat response in a note", async () => {
+    const { plugin, mock, app } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only", renderThrottleMs: 0 });
+    const { editor, note } = await openEditor(app, "Draft.md", "");
+    const network = provider();
+    const args = [editor, note, "Build a UI"] as unknown as Parameters<typeof plugin.noteStreams.start>;
+    const task = plugin.noteStreams.start(...args);
+    await vi.waitFor(() => expect(network.request).toHaveBeenCalledOnce());
+    const code = 'root = Stack([TextContent("Partial")])';
+    network.send(code);
+    await vi.waitFor(() => expect(editor.getValue()).toContain(code));
+    const cancel = mock.commands.get("cancel-note-stream")!.checkCallback!;
+    expect(cancel(false)).toBe(true);
+    await task;
+    expect(network.request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(editor.getValue()).toBe("```openui\n" + code + "\n```\n");
+    expect(editor.undo()).toBe(true);
+    expect(editor.getValue()).toBe("");
+
+    const chat = (await plugin.openChat())!;
+    await chat.showResponse("Recorded response", "Draft.md", async function* () { yield code; });
+    [...chat.contentEl.querySelectorAll("button")].find((button) => button.textContent === "Insert into note")!.click();
+    expect(editor.getValue()).toBe("```openui\n" + code + "\n```");
   });
 });
