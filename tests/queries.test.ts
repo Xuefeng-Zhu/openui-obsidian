@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { DispatchTool } from "../src/core/tool-adapter";
 import { flush, mountRenderer } from "./render-helper";
 
 describe("Tool failures and retry", () => {
@@ -51,24 +52,28 @@ describe("Tool failures and retry", () => {
     }
   });
 
-  it("pauses settled polling while streaming and resumes with cached data", async () => {
+  it.each(["provider", "registry"])("pauses settled %s polling while streaming and resumes with cached data", async (kind) => {
     vi.useFakeTimers();
     const lookup = vi.fn().mockResolvedValue("Cached");
-    const { el, renderer, dispose } = mountRenderer({ toolProvider: () => ({ lookup }) });
+    const dispatchTool = vi.fn<DispatchTool>(() => lookup());
+    const { el, renderer, dispose } = mountRenderer(kind === "registry"
+      ? { dispatchTool } : { toolProvider: () => ({ lookup }) });
     try {
-      const source = 'root = Stack([TextContent(data)])\ndata = Query("lookup", {}, "Waiting", 0.05)';
+      const source = 'root = Stack([TextContent(data), TextContent(duplicate)])\n' +
+        'data = Query("look" + "up", {}, "Waiting", 0.05)\nduplicate = Query("lookup", {}, "Waiting")';
       renderer.replace(source);
       await vi.advanceTimersByTimeAsync(50);
       expect(lookup).toHaveBeenCalledTimes(2);
-      expect(el.querySelector(".openui-content")?.textContent).toBe("Cached");
+      expect(el.querySelector(".openui-content")?.textContent).toBe("CachedCached");
       renderer.push("\n");
       await vi.advanceTimersByTimeAsync(150);
       expect(lookup).toHaveBeenCalledTimes(2);
-      expect(el.querySelector(".openui-content")?.textContent).toBe("Cached");
+      expect(el.querySelector(".openui-content")?.textContent).toBe("CachedCached");
       renderer.end();
       expect(lookup).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(50);
       expect(lookup).toHaveBeenCalledTimes(3);
+      if (kind === "registry") expect(dispatchTool.mock.calls).toEqual(Array.from({ length: 3 }, () => ["query", "lookup", {}]));
     } finally {
       dispose();
       vi.useRealTimers();

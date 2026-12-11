@@ -48,12 +48,11 @@ export class ProgramSession {
   private mounted = false;
   private disposed = false;
   private initialState: ProgramOptions["initialState"];
-  private readonly pausePolling = new WeakMap<RendererView["queryManager"], () => void>();
-  private readonly tools?: ReturnType<typeof createToolAdapter>;
+  private readonly tools: ReturnType<typeof createToolAdapter>;
 
   constructor(private readonly options: ProgramOptions) {
     this.initialState = options.initialState;
-    if (options.dispatchTool) this.tools = createToolAdapter(options.dispatchTool);
+    this.tools = createToolAdapter(options.dispatchTool);
     this.runtime = this.createRuntime();
     this.unsubscribe = this.runtime.subscribe(() => this.schedule());
   }
@@ -120,15 +119,15 @@ export class ProgramSession {
   }
 
   private createRuntime() {
-    const tools = this.tools;
     return createRendererRuntime({
       library: this.options.library ?? defaultLibrary,
       initialState: () => this.initialState?.(),
-      toolProvider: () => this.guardProvider(tools?.provider() ?? this.options.toolProvider?.()),
+      toolProvider: () => this.guardProvider(this.tools.provider() ?? this.options.toolProvider?.()),
       callbacks: () => {
         const callbacks = this.options.callbacks?.() ?? {};
         const { onError } = callbacks;
-        return tools && onError ? { ...callbacks, onError: (errors) => onError(errors.map(tools.publicError)) } : callbacks;
+        return this.options.dispatchTool && onError
+          ? { ...callbacks, onError: (errors) => onError(errors.map(this.tools.publicError)) } : callbacks;
       },
     });
   }
@@ -203,37 +202,13 @@ export class ProgramSession {
     });
   }
 
-  private updatePolling({ queryManager }: RendererView) {
-    let pause = this.pausePolling.get(queryManager);
-    if (!pause) {
-      const evaluate = queryManager.evaluateStatements;
-      let last: Parameters<typeof evaluate> | undefined;
-      queryManager.evaluateStatements = (...args) => {
-        last = args;
-        evaluate(...args);
-      };
-      pause = () => {
-        if (!last) return;
-        const [statements, context, options] = last;
-        last = undefined;
-        if (statements.some(({ refreshAST }) => refreshAST)) {
-          // Re-register the settled queries with polling disabled. Cache keys and
-          // dependency tracking are unchanged. The settled commit restores intervals.
-          evaluate(statements.map((statement) => ({ ...statement, refreshAST: null })), context, options);
-        }
-      };
-      this.pausePolling.set(queryManager, pause);
-    }
-    if (this.streaming) pause();
-  }
-
   private render() {
     if (this.disposed) return;
     this.queued = false;
     const { view } = this.runtime.render(this.source, this.streaming);
     this.blocked = view.isStreaming;
-    this.tools?.attach(view.queryManager);
-    this.updatePolling(view);
+    const queries = this.tools.attach(view.queryManager);
+    if (this.streaming) queries.pausePolling();
     if (this.mounted) this.runtime.commit();
     else {
       this.mounted = true;
