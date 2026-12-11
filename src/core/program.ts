@@ -41,6 +41,7 @@ export class ProgramSession {
   private mounted = false;
   private disposed = false;
   private initialState: ProgramOptions["initialState"];
+  private readonly pausePolling = new WeakMap<RendererView["queryManager"], () => void>();
   private readonly configuredManagers = new WeakSet<RendererView["queryManager"]>();
 
   constructor(private readonly options: ProgramOptions) {
@@ -149,10 +150,36 @@ export class ProgramSession {
     })));
   }
 
+  private updatePolling({ queryManager }: RendererView) {
+    let pause = this.pausePolling.get(queryManager);
+    if (!pause) {
+      const evaluate = queryManager.evaluateStatements;
+      let last: Parameters<typeof evaluate> | undefined;
+      queryManager.evaluateStatements = (...args) => {
+        last = args;
+        evaluate(...args);
+      };
+      pause = () => {
+        if (!last) return;
+        const [statements, context, options] = last;
+        last = undefined;
+        if (statements.some(({ refreshAST }) => refreshAST)) {
+          // Re-register the settled queries with polling disabled. Cache keys and
+          // dependency tracking are unchanged. The settled commit restores intervals.
+          evaluate(statements.map((statement) => ({ ...statement, refreshAST: null })), context, options);
+        }
+      };
+      this.pausePolling.set(queryManager, pause);
+    }
+    if (this.streaming) pause();
+  }
+
   private render() {
     if (this.disposed) return;
     this.queued = false;
-    this.configureTools(this.runtime.render(this.source, this.streaming).view);
+    const { view } = this.runtime.render(this.source, this.streaming);
+    this.configureTools(view);
+    this.updatePolling(view);
     if (this.mounted) this.runtime.commit();
     else {
       this.mounted = true;

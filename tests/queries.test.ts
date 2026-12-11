@@ -2,6 +2,30 @@ import { describe, expect, it, vi } from "vitest";
 import { flush, mountRenderer } from "./render-helper";
 
 describe("Tool failures and retry", () => {
+  it("pauses settled polling while streaming and resumes with cached data", async () => {
+    vi.useFakeTimers();
+    const lookup = vi.fn().mockResolvedValue("Cached");
+    const { el, renderer, dispose } = mountRenderer({ toolProvider: () => ({ lookup }) });
+    try {
+      const source = 'root = Stack([TextContent(data)])\ndata = Query("lookup", {}, "Waiting", 0.05)';
+      renderer.replace(source);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(el.querySelector(".openui-content")?.textContent).toBe("Cached");
+      renderer.push("\n");
+      await vi.advanceTimersByTimeAsync(150);
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(el.querySelector(".openui-content")?.textContent).toBe("Cached");
+      renderer.end();
+      expect(lookup).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(lookup).toHaveBeenCalledTimes(3);
+    } finally {
+      dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("waits for stream end, shows defaults through failure, and retries only the failed query", async () => {
     const fetch = vi.fn().mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce({ name: "Online" });
     const independent = vi.fn().mockResolvedValue({ name: "Independent" });
