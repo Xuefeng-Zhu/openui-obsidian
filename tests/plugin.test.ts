@@ -793,7 +793,12 @@ sections = Accordion([AccordionItem("one", "One", [TextContent("First body")]),
 
     const chat = (await plugin.openChat())!;
     await chat.showResponse("Recorded response", "Draft.md", async function* () { yield code; });
-    [...chat.contentEl.querySelectorAll("button")].find((button) => button.textContent === "Insert into note")!.click();
+    const insert = [...chat.contentEl.querySelectorAll("button")].find((button) => button.textContent === "Insert into note")!;
+    note.mode = "preview";
+    insert.click();
+    expect(editor.getValue()).toBe("");
+    note.mode = "source";
+    insert.click();
     expect(editor.getValue()).toBe("```openui\n" + code + "\n```");
   });
 });

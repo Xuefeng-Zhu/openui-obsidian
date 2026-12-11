@@ -210,9 +210,10 @@ export default class OpenUIPlugin extends Plugin {
 
   get noteEditor(): MarkdownFileInfo | undefined {
     const { workspace } = this.app;
-    if (workspace.activeEditor?.editor) return workspace.activeEditor;
+    const active = workspace.activeEditor;
+    if (active?.editor && (!(active instanceof MarkdownView) || active.getMode() === "source")) return active;
     const view = workspace.getMostRecentLeaf(workspace.rootSplit)?.view;
-    return view instanceof MarkdownView && view.editor && view.file ? view : undefined;
+    return view instanceof MarkdownView && view.getMode() === "source" && view.editor && view.file ? view : undefined;
   }
 
   openChat() {

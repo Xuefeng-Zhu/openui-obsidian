@@ -251,7 +251,9 @@ export abstract class ItemView extends Component {
 
 export class MarkdownView extends ItemView {
   editor?: MockEditor;
+  mode: "source" | "preview" = "source";
   get file() { return this.leaf.file; }
+  getMode() { return this.mode; }
   getViewType() { return "markdown"; }
   getDisplayText() { return this.file?.name ?? "Markdown"; }
   onload() {
