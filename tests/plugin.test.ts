@@ -397,11 +397,13 @@ describe("OpenUI chat pane", () => {
     expect(first.messages[0].content).toBe(plugin.systemPrompt);
     expect(first.messages[0].content).toContain("search_notes");
     expect(first.messages[1]).toEqual({ role: "user", content: "Build a tracker" });
-    send('root = Stack([title, field, next])\ntitle = TextContent("Tracker")\n$label = "Defaults"\n');
+    send('root = Stack([title, field, form])\ntitle = TextContent("Tracker")\n$label = "Defaults"\n');
     await vi.waitFor(() => expect(pane.textContent).toContain("Tracker"));
     const title = pane.querySelector('[data-statement="title"]');
     expect(pane.querySelector('[aria-live="polite"]')?.textContent).toBe("Streaming…");
-    send('field = Input("label", "Label", "text", null, $label)\nnext = Button("Continue", @ToAssistant("Refine it", "tracker"))');
+    send(`field = Input("label", "Label", "text", null, $label)
+form = Form("tracker", Buttons([next]), [FormControl("Notes", Input("notes"))])
+next = Button("Continue", @ToAssistant("Refine it", "tracker"))`);
     finish();
     await vi.waitFor(() => expect(pane.querySelector('[aria-live="polite"]')?.textContent).toBe("Done"));
     expect(pane.querySelector('[data-statement="title"]')).toBe(title);
@@ -410,22 +412,41 @@ describe("OpenUI chat pane", () => {
     vi.stubGlobal("navigator", { clipboard: { writeText } });
     button("Copy source").click();
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('TextContent("Tracker")'));
-    enter(pane.querySelector("input")!, "Edited");
+    enter(pane.querySelector<HTMLInputElement>('input[aria-label="label"]')!, "Edited");
+    enter(pane.querySelector("form input")!, "From the form");
     button("Continue").click();
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
     const second = JSON.parse(String(request.mock.calls[1][1]?.body));
     expect(second.messages[2]).toMatchObject({ role: "assistant", content: expect.stringContaining("root = Stack") });
-    expect(second.messages[3].content).toContain('"$label":"Edited"');
-    expect(second.messages[3].content).toContain('"context":"tracker"');
+    const [message, block] = second.messages[3].content.split("\n\nOpenUI block context (JSON):\n");
+    expect(message).toBe("Refine it");
+    expect(JSON.parse(block)).toMatchObject({
+      state: { $label: "Edited" }, form: { tracker: { notes: { value: "From the form" } } }, context: "tracker",
+    });
+    const partial = 'root = Stack([Button("Resume", @ToAssistant("Keep going"))])\n';
+    send(partial);
+    await vi.waitFor(() => expect(button("Resume")).toBeDefined());
     button("Stop").click();
     await vi.waitFor(() => expect(pane.textContent).toContain("Stopped"));
     expect(request.mock.calls[1][1]?.signal?.aborted).toBe(true);
+    button("Resume").click();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+    const third = JSON.parse(String(request.mock.calls[2][1]?.body));
+    expect(third.messages.slice(3)).toEqual([
+      second.messages[3], { role: "assistant", content: partial },
+      { role: "user", content: expect.stringContaining("Keep going") },
+    ]);
+    send('root = Stack([TextContent("Resumed")])');
+    finish();
+    await vi.waitFor(() => expect(pane.textContent).toContain("Resumed"));
   });
 
   it("opens chat from a note action with its current program and bound state", async () => {
     const { plugin, process, app } = await loadPlugin();
     plugin.updateSettings({ apiKey: "test-only" });
-    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response("data: [DONE]\n\n"));
+    const content = 'root = Stack([TextContent("Expanded note")])';
+    const response = "data: " + JSON.stringify({ choices: [{ delta: { content } }] }) + "\n\ndata: [DONE]\n\n";
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(response));
     vi.stubGlobal("fetch", request);
     const code = program.replace("note, echo", "note, echo, next") + '\nnext = Button("Follow up", @ToAssistant("Expand this note"))';
     const el = container();
@@ -434,10 +455,12 @@ describe("OpenUI chat pane", () => {
     el.querySelector<HTMLButtonElement>('[data-statement="next"] button')!.click();
     await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
     const send = JSON.parse(String(request.mock.calls[0][1]?.body)).messages[1].content;
-    expect(send).toContain("Expand this note");
-    expect(send).toContain('"sourcePath":"Notes/Report.md"');
-    expect(send).toContain('"$note":"Current value"');
-    expect(app.workspace.getLeavesOfType("openui-chat")).toHaveLength(1);
+    const [message, block] = send.split("\n\nOpenUI block context (JSON):\n");
+    expect(message).toBe("Expand this note");
+    expect(JSON.parse(block)).toMatchObject({ sourcePath: "Notes/Report.md", source: code, state: { $note: "Current value" } });
+    const leaves = app.workspace.getLeavesOfType("openui-chat");
+    expect(leaves).toHaveLength(1);
+    await vi.waitFor(() => expect(leaves[0].view?.contentEl.textContent).toContain("Expanded note"));
   });
 
   it("shows provider failures through an aria-live status", async () => {

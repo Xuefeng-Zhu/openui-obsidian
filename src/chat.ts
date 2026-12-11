@@ -84,7 +84,7 @@ export class ChatView extends ItemView {
     label: string,
     path: string,
     tokens: (signal: AbortSignal) => AsyncIterable<string>,
-    done?: (source: string) => void,
+    remember?: (source: string) => void,
     banner?: string,
   ) {
     if (this.closed) return;
@@ -128,7 +128,6 @@ export class ChatView extends ItemView {
         if (atEnd) reveal();
       });
       if (!controller.signal.aborted && !source.trim()) throw new Error("The response contained no OpenUI source.");
-      if (!this.closed && !controller.signal.aborted) done?.(source);
     } catch (error) {
       if (!controller.signal.aborted || error !== controller.signal.reason) {
         status = "Error — " + safeErrorMessage(error, settings.apiKey);
@@ -137,6 +136,7 @@ export class ChatView extends ItemView {
       this.controller = undefined;
       if (!this.closed) {
         renderer.end();
+        if (status === "Done" && source.trim()) remember?.(source);
         renderer.announce(controller.signal.aborted && status === "Done" ? "Stopped" : status);
         insert.setDisabled(!source.trim());
         copy.setDisabled(!source.trim());
