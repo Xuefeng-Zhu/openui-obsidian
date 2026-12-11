@@ -1,3 +1,4 @@
+import { isolateHistory } from "@codemirror/commands";
 import type { App as ObsidianApp } from "obsidian";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import manifest from "../manifest.json";
@@ -430,7 +431,7 @@ describe("OpenUI chat pane", () => {
     const send = (content: string) => response.enqueue(encoder.encode("data: " + JSON.stringify({
       choices: [{ delta: { content } }],
     }) + "\n\n"));
-    const finish = () => response.enqueue(encoder.encode("data: [DONE]\n\n"));
+    const finish = () => response.enqueue(encoder.encode('data: {"choices":[{"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
     enter(pane.querySelector("textarea")!, "Build a tracker");
     button("Send").click();
     await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
@@ -486,7 +487,7 @@ next = Button("Continue", @ToAssistant("Refine it", "tracker"))`);
     const { plugin, process, app } = await loadPlugin();
     plugin.updateSettings({ apiKey: "test-only" });
     const content = 'root = Stack([TextContent("Expanded note")])';
-    const response = "data: " + JSON.stringify({ choices: [{ delta: { content } }] }) + "\n\ndata: [DONE]\n\n";
+    const response = "data: " + JSON.stringify({ choices: [{ delta: { content }, finish_reason: "stop" }] }) + "\n\ndata: [DONE]\n\n";
     const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(response));
     vi.stubGlobal("fetch", request);
     const code = program.replace("note, echo", "note, echo, next") + '\nnext = Button("Follow up", @ToAssistant("Expand this note"))';
@@ -568,7 +569,13 @@ describe("streaming into a Markdown editor", () => {
       send(content: string) {
         response.enqueue(encoder.encode("data: " + JSON.stringify({ choices: [{ delta: { content } }] }) + "\n\n"));
       },
-      finish() { response.enqueue(encoder.encode("data: [DONE]\n\n")); },
+      finish(reason: string | null = "stop", done = true) {
+        if (reason) response.enqueue(encoder.encode("data: " + JSON.stringify({
+          choices: [{ finish_reason: reason }],
+        }) + "\n\n"));
+        if (done) response.enqueue(encoder.encode("data: [DONE]\n\n"));
+        response.close();
+      },
     };
   }
 
@@ -748,6 +755,85 @@ sections = Accordion([AccordionItem("one", "One", [TextContent("First body")]),
     expect(input.value).toBe("Saved during editing");
     expect(editor.undo()).toBe(true);
     expect(editor.getValue()).toContain(program);
+  });
+
+  it.each([
+    ["length", true, "token limit"],
+    ["content_filter", true, "content filter"],
+    [null, true, "stream ended before completion"],
+    [null, false, "stream ended before completion"],
+    ["stop", true, "unfinished statement"],
+  ] as const)("preserves the original fence and undo history on an incomplete patch (%s, DONE %s)",
+    async (reason, done, detail) => {
+      const { plugin, app } = await loadPlugin();
+      plugin.updateSettings({ apiKey: "test-only" });
+      const source = 'root = Stack([a, b])\na = TextContent("A")\nb = TextContent("B")';
+      const markdown = "Before\n```openui\n" + source + "\n```\nAfter";
+      const { editor, note } = await openEditor(app, "Patch.md", markdown);
+      editor.setCursor({ line: 2, ch: 0 });
+      const args = [editor, note] as unknown as Parameters<typeof plugin.noteStreams.editTarget>;
+      const target = plugin.noteStreams.editTarget(...args)!;
+      const network = provider();
+      const dispatch = vi.spyOn(editor.cm, "dispatch");
+      const pending = plugin.noteStreams.streamPatch(target, "Change A");
+      await vi.waitFor(() => expect(network.request).toHaveBeenCalledOnce());
+      network.send("root = Stack([a");
+      network.finish(reason, done);
+      await pending;
+
+      expect(editor.getValue()).toBe(markdown);
+      expect(dispatch).not.toHaveBeenCalled();
+      const notice = Array.from(document.querySelectorAll(".notice"))
+        .find((el) => el.textContent?.includes("edit incomplete (" + detail + ")"));
+      expect(notice).toBeDefined();
+      if (reason === "length") {
+        notice!.querySelector("button")!.click();
+        await vi.waitFor(() => expect(network.request).toHaveBeenCalledTimes(2));
+        network.send('a = TextContent("Changed A")');
+        network.finish();
+        await vi.waitFor(() => expect(editor.getValue()).toContain("Changed A"));
+        expect(editor.undo()).toBe(true);
+        expect(editor.getValue()).toBe(markdown);
+      }
+    });
+
+  it("rolls back a token-limited note draft without adding an undo step", async () => {
+    const { plugin, app } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only", renderThrottleMs: 0 });
+    const { editor, note } = await openEditor(app, "Draft.md", "Original");
+    editor.cm.dispatch({ changes: { from: 8, insert: " text" }, annotations: isolateHistory.of("full") });
+    const network = provider();
+    const args = [editor, note, "Build a UI"] as unknown as Parameters<typeof plugin.noteStreams.start>;
+    const task = plugin.noteStreams.start(...args);
+    await vi.waitFor(() => expect(network.request).toHaveBeenCalledOnce());
+    network.send("root = Stack([a");
+    await vi.waitFor(() => expect(editor.getValue()).toContain("root = Stack([a"));
+    network.finish("length");
+    await task;
+    expect(editor.getValue()).toBe("Original text");
+    expect(editor.undo()).toBe(true);
+    expect(editor.getValue()).toBe("Original");
+  });
+
+  it("disables note insertion and lets chat retry a token-limited response", async () => {
+    const { plugin } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only", renderThrottleMs: 0 });
+    const network = provider();
+    const chat = (await plugin.openChat())!;
+    const button = (label: string) => Array.from(chat.contentEl.querySelectorAll("button"))
+      .find((el) => el.textContent === label)!;
+    enter(chat.contentEl.querySelector("textarea")!, "Build a UI");
+    button("Send").click();
+    await vi.waitFor(() => expect(network.request).toHaveBeenCalledOnce());
+    network.send("root = Stack([a");
+    network.finish("length");
+    await vi.waitFor(() => expect(chat.contentEl.textContent).toContain("incomplete (token limit)"));
+    expect(button("Insert into note").disabled).toBe(true);
+    button("Retry").click();
+    await vi.waitFor(() => expect(network.request).toHaveBeenCalledTimes(2));
+    network.send('root = Stack([TextContent("Complete")])');
+    network.finish();
+    await vi.waitFor(() => expect(chat.contentEl.textContent).toContain("Complete"));
   });
 
   it("discards buffered edits when the target block changes during a patch request", async () => {

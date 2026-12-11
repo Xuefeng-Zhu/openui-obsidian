@@ -28,7 +28,7 @@ describe("chat completion streaming", () => {
   it("sends OpenAI-compatible parameters, ignores reasoning, and stops at DONE", async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(new Response([
       ": ping\n\n", 'data: {"choices":[{"delta":{"reasoning_content":"private"}}]}\n\n',
-      'data: {"choices":[{"delta":{"content":"root = "}}]}\n\n', "data: [DONE]\n\n", "data: broken\n\n",
+      'data: {"choices":[{"delta":{"content":"root = "},"finish_reason":"stop"}]}\n\n', "data: [DONE]\n\n", "data: broken\n\n",
     ].join("")));
     const messages = [{ role: "user", content: "Build a UI" }] as const;
     expect(await collect(streamCompletion(settings, messages, signal(), request))).toEqual(["root = "]);

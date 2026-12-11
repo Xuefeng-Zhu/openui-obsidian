@@ -10,6 +10,15 @@ interface CompletionEvent {
   choices?: { delta?: { content?: unknown }; finish_reason?: string | null }[];
 }
 
+export class IncompleteCompletion extends Error {
+  constructor(readonly finishReason: string | null, detail?: string) {
+    super(detail ?? (finishReason === "length" ? "token limit"
+      : finishReason === "content_filter" ? "content filter"
+      : finishReason === null ? "stream ended before completion"
+      : "unexpected provider finish reason"));
+  }
+}
+
 function errorMessage(value: unknown): string {
   if (typeof value === "string") return value;
   if (value && typeof value === "object" && "message" in value && typeof value.message === "string") {
@@ -106,10 +115,10 @@ export async function* streamCompletion(
     const body = await response.json().catch(() => null);
     throw new Error(body?.error ? safeErrorMessage(body.error, settings.apiKey) : "The endpoint returned JSON instead of a stream.");
   }
-  let finished = false;
+  let finishReason: string | null = null;
   for await (const payload of sseData(response.body, signal)) {
     if (!payload.trim()) continue;
-    if (payload.trim() === "[DONE]") return;
+    if (payload.trim() === "[DONE]") break;
     let event: CompletionEvent;
     try {
       event = JSON.parse(payload);
@@ -118,8 +127,10 @@ export async function* streamCompletion(
     }
     if (event?.error) throw new Error(safeErrorMessage(event.error, settings.apiKey));
     const choice = event?.choices?.[0];
-    if (choice?.finish_reason) finished = true;
+    if (choice?.finish_reason && (finishReason === null || finishReason === "stop")) {
+      finishReason = choice.finish_reason;
+    }
     if (typeof choice?.delta?.content === "string" && choice.delta.content) yield choice.delta.content;
   }
-  if (!finished) throw new Error("The response stream ended before completion.");
+  if (finishReason !== "stop") throw new IncompleteCompletion(finishReason);
 }

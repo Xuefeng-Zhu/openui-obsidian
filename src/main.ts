@@ -10,6 +10,7 @@ import { BlockStateStore, sourceHash } from "./state";
 import { ExtensionRegistry } from "./core/extensions";
 import { ConfirmWriteModal, PromptModal, SystemPromptModal } from "./modals";
 import { ChatView, chatViewType } from "./chat";
+import { createProgramParser } from "./core/program";
 import { findOpenUIFence } from "./fence";
 import { streamCompletion, type ChatMessage } from "./llm";
 import { NoteStreams, type NoteDraft } from "./note-stream";
@@ -272,6 +273,10 @@ export default class OpenUIPlugin extends Plugin {
     for (const block of this.blocks.values()) {
       if (block.location.path === path) block.syncEditor(update, this.noteStreams.draft);
     }
+  }
+
+  isIncomplete(source: string) {
+    return createProgramParser(this.extensions.library).parse(source).meta.incomplete;
   }
 
   get systemPrompt() { return this.extensions.library.prompt(); }

@@ -4,7 +4,7 @@ import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 import { editorInfoField, Notice, type Editor, type MarkdownFileInfo } from "obsidian";
 import { mergeStatements } from "@openuidev/lang-core";
 import { fenceFor, fencePadding, findOpenUIFence, type OpenUIFence } from "./fence";
-import { safeErrorMessage } from "./llm";
+import { IncompleteCompletion, safeErrorMessage } from "./llm";
 import { streamInBatches } from "./stream";
 import type OpenUIPlugin from "./main";
 
@@ -100,11 +100,16 @@ export class NoteStreams {
       if (!controller.signal.aborted && this.edit === edit) {
         this.edit = undefined;
         if (!patch.trim()) throw new Error("The response contained no OpenUI patch.");
+        this.checkCompletion(patch);
         this.applyPatch(target, patch);
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        new Notice("OpenUI patch request failed. " + safeErrorMessage(error, this.plugin.settings.apiKey));
+        if (error instanceof IncompleteCompletion) {
+          this.offerRetry(target.editor.dom.ownerDocument, "edit", error, () => {
+            void this.streamPatch(target, prompt);
+          });
+        } else new Notice("OpenUI patch request failed. " + safeErrorMessage(error, this.plugin.settings.apiKey));
       }
     } finally {
       if (this.edit === edit) this.edit = undefined;
@@ -113,7 +118,8 @@ export class NoteStreams {
 
   async start(editor: Editor, note: MarkdownFileInfo, prompt: string) {
     const view = this.editorView(editor);
-    const path = note.file?.path;
+    const file = note.file;
+    const path = file?.path;
     if (this.running || !path || !view || view.state.readOnly) {
       new Notice("Open a Markdown editor to stream an OpenUI block.");
       return;
@@ -129,6 +135,7 @@ export class NoteStreams {
     this.active = draft;
     const { signal } = draft.controller;
     const settings = this.plugin.settings;
+    let commit = true;
     try {
       view.dispatch({
         changes: { from, insert: fence.text },
@@ -138,14 +145,39 @@ export class NoteStreams {
       });
       await streamInBatches(this.plugin.complete([{ role: "user", content: prompt }], signal),
         draft.controller, settings.renderThrottleMs, (chunk) => this.append(draft, chunk));
-      if (!signal.aborted && !draft.source.trim()) throw new Error("The response contained no OpenUI source.");
+      if (!signal.aborted) {
+        if (!draft.source.trim()) throw new Error("The response contained no OpenUI source.");
+        this.checkCompletion(draft.source);
+      }
     } catch (error) {
       if (this.active === draft && (!signal.aborted || signal.reason !== error)) {
-        new Notice("OpenUI note stream failed. " + safeErrorMessage(error, settings.apiKey));
+        if (error instanceof IncompleteCompletion) {
+          commit = false;
+          this.offerRetry(view.dom.ownerDocument, "note response", error, () => {
+            if (note.file === file) void this.start(editor, note, prompt);
+          });
+        } else new Notice("OpenUI note stream failed. " + safeErrorMessage(error, settings.apiKey));
       }
     } finally {
-      if (this.active === draft) this.finish(draft);
+      if (this.active === draft) this.finish(draft, commit);
     }
+  }
+
+  private checkCompletion(source: string) {
+    if (this.plugin.isIncomplete(source)) throw new IncompleteCompletion("stop", "unfinished statement");
+  }
+
+  private offerRetry(doc: Document, operation: string, error: IncompleteCompletion, retry: () => void) {
+    const message = doc.createDocumentFragment();
+    message.append("OpenUI " + operation + " incomplete (" + error.message + "). ");
+    const button = doc.createElement("button");
+    button.textContent = "Retry";
+    message.append(button);
+    const notice = new Notice(message, 10000);
+    button.addEventListener("click", () => {
+      notice.hide();
+      if (this.editors.size) retry();
+    }, { once: true });
   }
 
   cancel(finalize = false) {
@@ -183,7 +215,7 @@ export class NoteStreams {
     this.refresh(draft, true, true);
   }
 
-  private finish(draft: DraftRange) {
+  private finish(draft: DraftRange, commit = true) {
     this.active = undefined;
     const { editor, from, fence } = draft;
     if (!this.isCurrent(draft)) {
@@ -198,7 +230,7 @@ export class NoteStreams {
       });
       // Both transactions are applied in one view update. The second records the
       // completed fence as a single insertion in Obsidian's CodeMirror history.
-      if (draft.source.trim()) {
+      if (commit && draft.source.trim()) {
         const insert = remove.state.update({
           changes: { from, insert: fence.text }, selection: before.selection,
           annotations: Transaction.userEvent.of("openui"),
@@ -208,7 +240,7 @@ export class NoteStreams {
     } catch {
       new Notice("OpenUI could not group the streamed block into one undo step.");
     } finally {
-      this.refresh(draft, false, true);
+      if (commit) this.refresh(draft, false, true);
     }
   }
 

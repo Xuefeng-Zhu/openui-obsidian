@@ -2,7 +2,7 @@ import { ButtonComponent, ItemView, Notice, TextAreaComponent, type WorkspaceLea
 import type { ActionEvent } from "@openuidev/lang-core";
 import type OpenUIPlugin from "./main";
 import { insertProgram } from "./fence";
-import { safeErrorMessage, type ChatMessage } from "./llm";
+import { IncompleteCompletion, safeErrorMessage, type ChatMessage } from "./llm";
 import { copyText } from "./modals";
 import type { OpenUIRenderer } from "./render";
 import { streamInBatches } from "./stream";
@@ -78,7 +78,7 @@ export class ChatView extends ItemView {
     const user = { role: "user", content } as const;
     return this.showResponse(label, path, (signal) => this.plugin.complete([...this.history, user], signal), (source) => {
       this.history.push(user, { role: "assistant", content: source });
-    });
+    }, undefined, () => { void this.ask(label, content, path); });
   }
 
   async showResponse(
@@ -87,6 +87,7 @@ export class ChatView extends ItemView {
     tokens: (signal: AbortSignal) => AsyncIterable<string>,
     remember?: (source: string) => void,
     banner?: string,
+    retry?: () => void,
   ) {
     if (this.closed) return;
     if (this.controller) {
@@ -120,6 +121,7 @@ export class ChatView extends ItemView {
     reveal();
     const settings = this.plugin.settings;
     let status = "Done";
+    let incomplete = false;
     try {
       await streamInBatches(tokens(controller.signal), controller, settings.renderThrottleMs, (chunk) => {
         if (this.controller !== controller) return;
@@ -128,10 +130,15 @@ export class ChatView extends ItemView {
         renderer.push(chunk);
         if (atEnd) reveal();
       });
-      if (!controller.signal.aborted && !source.trim()) throw new Error("The response contained no OpenUI source.");
+      if (!controller.signal.aborted) {
+        if (!source.trim()) throw new Error("The response contained no OpenUI source.");
+        if (retry && this.plugin.isIncomplete(source)) throw new IncompleteCompletion("stop", "unfinished statement");
+      }
     } catch (error) {
       if (!controller.signal.aborted || error !== controller.signal.reason) {
-        status = "Error — " + safeErrorMessage(error, settings.apiKey);
+        incomplete = error instanceof IncompleteCompletion;
+        status = incomplete ? "OpenUI response incomplete (" + safeErrorMessage(error, settings.apiKey) + ")."
+          : "Error — " + safeErrorMessage(error, settings.apiKey);
       }
     } finally {
       if (this.controller === controller) {
@@ -139,7 +146,8 @@ export class ChatView extends ItemView {
         renderer.end();
         if (status === "Done" && source.trim()) remember?.(source);
         renderer.announce(controller.signal.aborted && status === "Done" ? "Stopped" : status);
-        insert.setDisabled(!source.trim());
+        insert.setDisabled(incomplete || !source.trim());
+        if (incomplete && retry) new ButtonComponent(actions).setButtonText("Retry").onClick(retry);
         copy.setDisabled(!source.trim());
         this.send.setDisabled(false);
         this.stop.setDisabled(true);

@@ -507,7 +507,7 @@ export class Notice {
     this.setMessage(message);
     if (timeout > 0) this.timer = window.setTimeout(() => this.hide(), timeout);
   }
-  setMessage(message: string | DocumentFragment) { this.noticeEl.setText(message); return this; }
+  setMessage(message: string | DocumentFragment) { this.noticeEl.replaceChildren(message); return this; }
   hide() { window.clearTimeout(this.timer); this.noticeEl.remove(); }
 }
 
