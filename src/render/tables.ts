@@ -41,6 +41,7 @@ export const table: Builder = (node) => {
       const td = el.ownerDocument.createElement("td");
       return { el: td, update({ column, value }) {
         td.classList.toggle("openui-numeric", column.type === "number");
+        td.classList.toggle("openui-action-cell", column.type === "action");
         node.slot(td, value, scope);
       }, dispose: () => node.disposeSlot(td) };
     });

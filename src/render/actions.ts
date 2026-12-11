@@ -44,7 +44,7 @@ export const button: Builder = (node) => {
   let lastIcon = "";
   return (props, scope) => {
     const label = text(iconOnly ? props.name : props.label);
-    const variant = enumValue(props.variant, ["primary", "secondary", "tertiary"], "primary");
+    const variant = enumValue(props.variant, ["primary", "secondary", "tertiary"], iconOnly ? "secondary" : "primary");
     const el = component.buttonEl;
     el.dataset.variant = variant;
     el.classList.toggle("mod-cta", variant === "primary");
@@ -54,7 +54,7 @@ export const button: Builder = (node) => {
       const icon = isElementNode(props.icon) ? iconName(props.icon.props) : "";
       attr(el, "aria-label", label || "Action");
       attr(el, "title", label || null);
-      el.dataset.shape = text(props.shape);
+      el.dataset.shape = enumValue(props.shape, ["square", "circle"], "square");
       if (icon !== lastIcon) {
         el.empty();
         if (icon) setIcon(el, icon);
@@ -62,7 +62,7 @@ export const button: Builder = (node) => {
         lastIcon = icon;
       } else if (!icon) setText(el, label);
     } else setText(el, label);
-    click(label, scope, props.action, variant === "primary");
+    click(label, scope, props.action, !iconOnly && variant === "primary");
   };
 };
 

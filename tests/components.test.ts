@@ -197,4 +197,24 @@ context = ContextCardBlock([ContextCardItem("south", "South", "Region details")]
       dispose();
     }
   });
+
+  it("highlights code through Obsidian and copies the raw source as text", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const { el, renderer, dispose } = mountRenderer();
+    try {
+      const source = 'const s = "<img src=x onerror=alert(1)>";';
+      renderer.push('root = Stack([CodeBlock("js", "let pending');
+      renderer.replace(`root = Stack([CodeBlock("js", ${JSON.stringify(source)})])`);
+      await Promise.resolve();
+      expect(el.querySelector("pre .token.keyword")?.textContent).toBe("const");
+      expect(el.querySelector("pre code")?.textContent).toBe(source);
+      expect(el.querySelector("pre img")).toBeNull();
+      el.querySelector<HTMLButtonElement>('button[aria-label="Copy code"]')!.click();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(source);
+    } finally {
+      dispose();
+      vi.unstubAllGlobals();
+    }
+  });
 });

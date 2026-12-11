@@ -253,7 +253,7 @@ export const slider: Builder = (node) => {
     const value = field.configure(props, scope, props.defaultValue);
     values = array(value).map((item) => Math.min(max, Math.max(min, number(item, min))));
     if (!values.length) values.push(min);
-    setText(label, props.label);
+    setText(label, props.label ?? props.name);
     controls.length = 0;
     sliders.update(values.map((value, index) => ({ index, value })));
     field.connect(controls, values.map((_, index) => [text(props.label), values.length > 1 ? String(index + 1) : ""].filter(Boolean).join(" ")));

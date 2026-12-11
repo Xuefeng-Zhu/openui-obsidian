@@ -442,6 +442,15 @@ export function getIcon(name: string) {
   return ["star", "plus", "dollar-sign", "circle-dot"].includes(name)
     ? document.createElementNS("http://www.w3.org/2000/svg", "svg") : null;
 }
+export async function loadPrism() {
+  return {
+    languages: { js: {} },
+    tokenize(source: string) {
+      const match = /^(let|const)\b/.exec(source);
+      return match ? [{ type: "keyword", content: match[0] }, source.slice(match[0].length)] : [source];
+    },
+  };
+}
 
 export class ButtonComponent extends BaseComponent<HTMLButtonElement> {
   constructor(el: HTMLElement) { super(el.createEl("button", { type: "button" })); }

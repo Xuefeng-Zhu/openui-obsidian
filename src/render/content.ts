@@ -1,5 +1,6 @@
-import { ButtonComponent, setIcon, TFile } from "obsidian";
+import { ButtonComponent, loadPrism, setIcon, TFile } from "obsidian";
 import { ACTION_STEPS, isElementNode, isReactiveAssign, resolveStateField } from "@openuidev/lang-core";
+import { copyText } from "../modals";
 import { actionPlan, onAction } from "./actions";
 import {
   array, attr, domId, elements, enumValue, iconName, KeyedList, record, setDialogOpen, setText, text, webUrl,
@@ -45,13 +46,55 @@ export const plain: Builder = (node) => {
   };
 };
 
+type PrismToken = string | { type: string; content: PrismToken | PrismToken[]; alias?: string | string[] };
+interface Prism {
+  languages: Record<string, unknown>;
+  tokenize(source: string, grammar: unknown): PrismToken[];
+}
+
+function appendCode(parent: HTMLElement, tokens: PrismToken[]) {
+  for (const token of tokens) {
+    if (typeof token === "string") parent.append(token);
+    else {
+      const span = parent.createSpan("token");
+      const aliases = Array.isArray(token.alias) ? token.alias : [token.alias];
+      span.classList.add(...[token.type, ...aliases].filter((name): name is string => !!name && /^[\w-]+$/.test(name)));
+      appendCode(span, Array.isArray(token.content) ? token.content : [token.content]);
+    }
+  }
+}
+
 export const code: Builder = (node) => {
+  const toolbar = node.el.createDiv("openui-code-toolbar");
+  const label = toolbar.createSpan("openui-hint");
+  const copy = new ButtonComponent(toolbar).setIcon("copy").buttonEl;
+  copy.type = "button";
+  attr(copy, "aria-label", "Copy code");
   const pre = node.el.createEl("pre");
   const code = pre.createEl("code");
+  let source = "";
+  let language = "";
+  let revision = 0;
+  node.on(copy, "click", () => { void copyText(source, "OpenUI code copied."); });
+  node.cleanup(() => { revision++; });
   return (props) => {
-    const language = text(props.language);
-    attr(code, "class", /^[-a-z0-9_+]+$/i.test(language) ? "language-" + language : null);
-    setText(code, props.codeString);
+    const next = text(props.codeString);
+    const lang = text(props.language);
+    if (source === next && language === lang) return;
+    source = next;
+    language = lang;
+    const current = ++revision;
+    const valid = /^[-a-z0-9_+]+$/i.test(lang);
+    attr(code, "class", valid ? "language-" + lang : null);
+    setText(label, lang);
+    setText(code, next);
+    if (!valid || !next) return;
+    void (loadPrism() as Promise<Prism>).then((prism) => {
+      if (current !== revision || !Object.hasOwn(prism.languages, lang)) return;
+      const tokens = prism.tokenize(next, prism.languages[lang]);
+      code.empty();
+      appendCode(code, tokens);
+    }).catch(() => {});
   };
 };
 

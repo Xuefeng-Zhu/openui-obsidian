@@ -681,6 +681,8 @@ sections = Accordion([AccordionItem("one", "One", [TextContent("First body")]),
     expect(editor.getValue()).not.toContain("gone");
     expect(editor.undo()).toBe(true);
     expect(editor.getValue()).toBe(markdown);
+    expect(el.querySelector('[data-statement="echo"]')?.textContent).toBe("Keep this");
+    expect(el.querySelector("input")).toBe(input);
   });
 
   it("keeps a streamed note answer live while an edit patch arrives and merges only at stream end", async () => {
@@ -723,6 +725,28 @@ sections = Accordion([AccordionItem("one", "One", [TextContent("First body")]),
     expect(input.value).toBe("Saved during editing");
     expect(editor.undo()).toBe(true);
     expect(editor.getValue()).toContain(program);
+  });
+
+  it("discards buffered edits when the target block changes during a patch request", async () => {
+    const { plugin, app, process } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only" });
+    const { editor, note } = await openEditor(app, "Patch.md", "```openui\n" + program + "\n```\n");
+    const rendered = container();
+    process(program, rendered, context("Patch.md", 0));
+    editor.setCursor({ line: 2, ch: 0 });
+    const args = [editor, note] as unknown as Parameters<typeof plugin.noteStreams.editTarget>;
+    const target = plugin.noteStreams.editTarget(...args)!;
+    const network = provider();
+    const pending = plugin.noteStreams.streamPatch(target, "Change the text");
+    await vi.waitFor(() => expect(network.request).toHaveBeenCalledOnce());
+    network.send('echo = TextContent("Provider patch")\n');
+    await flush();
+    const index = editor.getValue().indexOf("TextContent($note)");
+    editor.cm.dispatch({ changes: { from: index, to: index + "TextContent($note)".length, insert: 'TextContent("Manual change")' } });
+    await pending;
+    expect(network.request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(editor.getValue()).not.toContain("Provider patch");
+    expect(rendered.querySelector('[data-statement="echo"]')?.textContent).toBe("Manual change");
   });
 
   it("cancels streaming, leaves the partial fence intact, and inserts a chat response in a note", async () => {
