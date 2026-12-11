@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { execFileSync } from "node:child_process";
 import { isolateHistory, undoDepth } from "@codemirror/commands";
 import { reactive } from "@openuidev/lang-core/runtime";
 import type { App as ObsidianApp } from "obsidian";
@@ -381,6 +382,57 @@ right = Form("right", Buttons([WidgetSubmit(@SaveWidget())]), [
     await flush();
     expect(submit).toHaveBeenCalledOnce();
   });
+
+  it("binds inputs from a separately bundled consumer and includes the bindings in the prompt", async () => {
+    const { plugin } = await loadPlugin();
+    const consumer = `
+      import { reactive } from "@openuidev/lang-core/runtime";
+      import { z } from "zod/v4";
+      export function install(api) {
+        for (const [name, value, bindingProps] of [
+          ["ForeignInput", reactive(z.string()), ["value"]],
+          ["HostInput", api.reactive(z.string()), []]
+        ]) {
+          api.registerComponent(name, {
+            props: z.object({ value }),
+            bindingProps,
+            description: "A bundled input.",
+            render(ctx, props) {
+              const input = ctx.el.querySelector("input") ?? ctx.el.createEl("input");
+              const field = ctx.bindField(name, props.value);
+              if (input.value !== field.value) input.value = field.value;
+              input.oninput = () => field.setValue(input.value);
+            }
+          });
+        }
+      }
+    `;
+    const bundle = execFileSync(process.execPath, ["--input-type=module", "-e", `
+      import { build } from "esbuild";
+      const result = await build({
+        stdin: { contents: ${JSON.stringify(consumer)}, resolveDir: process.cwd() },
+        bundle: true, format: "iife", globalName: "Consumer", write: false, minify: true
+      });
+      process.stdout.write(result.outputFiles[0].text);
+    `], { encoding: "utf8" });
+    const install = new Function(bundle + "\nreturn Consumer.install;")() as
+      (api: typeof plugin.api) => void;
+    install(plugin.api);
+
+    const el = container();
+    const renderer = plugin.createRenderer(el, plugin, "Bundled.md");
+    disposables.push(() => renderer.dispose());
+    renderer.replace('root = Stack([ForeignInput($x), HostInput($x), echo])\n$x = "Old"\necho = TextContent($x)');
+    const [foreign, host] = el.querySelectorAll("input");
+    expect(foreign.value).toBe("Old");
+    enter(foreign, "New");
+    await flush();
+    expect(renderer.state.$x).toBe("New");
+    expect(host.value).toBe("New");
+    expect(el.querySelector('[data-statement="echo"]')?.textContent).toBe("New");
+    expect(plugin.systemPrompt).toContain("ForeignInput(value: $binding<string>)");
+    expect(plugin.systemPrompt).toContain("HostInput(value: $binding<string>)");
+  }, 15000);
 
   it("registers typed functions in live blocks and the prompt until disposed", async () => {
     const { plugin, process } = await loadPlugin();

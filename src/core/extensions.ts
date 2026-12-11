@@ -1,7 +1,8 @@
 import {
-  BuiltinActionType, ToolNotFoundError, createLibrary, defineAction, defineComponent, defineFunction, generatePrompt,
+  BuiltinActionType, ToolNotFoundError, createLibrary, defineAction, defineComponent, defineFunction, generatePrompt, markReactive,
   type ActionEvent, type DefinedFunction, type InferStateFieldValue, type Library, type StateField, type ToolSpec,
 } from "@openuidev/lang-core";
+import { reactive } from "@openuidev/lang-core/runtime";
 import type { App } from "obsidian";
 import { z } from "zod/v4";
 import { defaultLibrary, defaultLibrarySpec, defaultPromptOptions } from "./library";
@@ -20,6 +21,8 @@ export interface ComponentContext {
 
 export interface ComponentRegistration<T extends z.ZodObject> {
   props: T;
+  /** Mark props whose schemas came from a separately bundled copy of Lang Core. */
+  bindingProps?: readonly Extract<keyof T["shape"], string>[];
   description: string;
   render(
     ctx: ComponentContext,
@@ -61,8 +64,15 @@ export class ExtensionRegistry {
   constructor(private readonly changed: () => void) {}
 
   readonly api = {
-    registerComponent: <T extends z.ZodObject>(name: string, { props, description, render }: ComponentRegistration<T>) => {
+    reactive,
+    registerComponent: <T extends z.ZodObject>(
+      name: string, { props, description, render, bindingProps = [] }: ComponentRegistration<T>,
+    ) => {
       this.checkName(name);
+      for (const key of bindingProps) {
+        if (!Object.hasOwn(props.shape, key)) throw new Error("Unknown OpenUI binding prop " + name + "." + key + ".");
+      }
+      for (const key of bindingProps) markReactive(props.shape[key]);
       const def = defineComponent({ name, props, description, component: render as ComponentRender });
       return this.register(this.components, name, def);
     },

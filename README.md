@@ -140,7 +140,7 @@ export default class GreetingPlugin extends Plugin {
 
 The component render callback receives a retained DOM element. Reuse its child elements across updates and call `children(container, value?)` to reconcile an OpenUI slot. The default slot value is `props.children`. During streaming, props can still be arriving.
 
-Use `ctx.bindField(props.name, props.value)` on each render to read a field's `value` and call its `setValue(next)` from a change handler. To accept a reactive binding in a prop, wrap its Zod schema in `reactive()` from `@openuidev/lang-core/runtime`. An unbound field reads and writes in its nearest form. A custom button can call `ctx.dispatchAction(label, props.action, { submit: true })` to dispatch with that form's values and apply the same validation as a primary button.
+Use `ctx.bindField(props.name, props.value)` on each render to read a field's `value` and call its `setValue(next)` from a change handler. To accept a reactive binding, wrap the prop schema with `api.reactive(z.string())`. If your plugin bundles its own Lang Core and uses its own `reactive()`, supply the prop names as `bindingProps: ["value"]` in the component registration. Lang Core keeps those marks private to each bundle, so the names let the host apply the same marks to its schema and prompt. An unbound field reads and writes in its nearest form. A custom button can call `ctx.dispatchAction(label, props.action, { submit: true })` to dispatch with that form's values and apply the same validation as a primary button.
 
 Action handlers receive the Lang Core event and a context with the Obsidian app, source path and state. The optional third argument describes the action and defines its positional parameters in Zod schema order.
 
