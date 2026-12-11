@@ -6,3 +6,4 @@ run*.out
 *.webm
 videos/
 .env
+../openui-obsidian-videos/
