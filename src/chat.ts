@@ -87,7 +87,11 @@ export class ChatView extends ItemView {
     done?: (source: string) => void,
     banner?: string,
   ) {
-    if (this.closed || this.controller) return;
+    if (this.closed) return;
+    if (this.controller) {
+      new Notice("Stop the current OpenUI response before starting another.");
+      return;
+    }
     const controller = new AbortController();
     this.controller = controller;
     this.send.setDisabled(true);

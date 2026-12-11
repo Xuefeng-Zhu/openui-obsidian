@@ -30,6 +30,10 @@ export function registerVaultTools(app: App, api: ExtensionRegistry["api"], conf
     if (!file) throw new Error("Note not found: " + path);
     return file;
   };
+  const frontmatter = (file: TFile) => {
+    const { position: _position, ...fields } = metadataCache.getFileCache(file)?.frontmatter ?? {};
+    return fields;
+  };
   const tags = (file: TFile) => {
     const cache = metadataCache.getFileCache(file);
     return cache ? getAllTags(cache) ?? [] : [];
@@ -44,7 +48,7 @@ export function registerVaultTools(app: App, api: ExtensionRegistry["api"], conf
     kind: "query",
     description: "Search note paths and contents (case-insensitive substring). A #tag query matches that tag, including its subtags.",
     schema: z.object({ query: z.string(), limit: limitSchema }),
-    output: z.array(noteInfo.extend({ excerpt: z.string() })),
+    output: z.array(noteInfo.extend({ excerpt: z.string(), frontmatter: z.record(z.string(), z.unknown()) })),
     async run({ query, limit = 20 }) {
       const needle = query.trim().toLowerCase();
       const results = [];
@@ -58,7 +62,9 @@ export function registerVaultTools(app: App, api: ExtensionRegistry["api"], conf
         const index = tagSearch ? 0 : source.toLowerCase().indexOf(needle);
         if (index < 0 && !file.path.toLowerCase().includes(needle)) continue;
         const start = Math.max(0, index - 50);
-        results.push({ ...info(file), excerpt: source.slice(start, start + 160).replace(/\s+/g, " ").trim() });
+        results.push({
+          ...info(file), excerpt: source.slice(start, start + 160).replace(/\s+/g, " ").trim(), frontmatter: frontmatter(file),
+        });
         if (results.length >= limit) break;
       }
       return results;
@@ -77,8 +83,7 @@ export function registerVaultTools(app: App, api: ExtensionRegistry["api"], conf
     kind: "query", description: "Read the YAML frontmatter as a property object. Access fields as result.field.",
     schema: z.object({ path: pathSchema }), output: z.record(z.string(), z.unknown()),
     run({ path }) {
-      const { position: _position, ...fields } = metadataCache.getFileCache(fileAt(notePath(path)))?.frontmatter ?? {};
-      return fields;
+      return frontmatter(fileAt(notePath(path)));
     },
   });
   register("list_tasks", {

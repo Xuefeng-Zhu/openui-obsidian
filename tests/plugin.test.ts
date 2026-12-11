@@ -413,3 +413,68 @@ describe("streaming into a Markdown editor", () => {
     expect(editor.getValue()).toBe("```openui\n" + code + "\n```");
   });
 });
+
+describe("recorded OpenUI streams", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("shows a gallery and plays a clearly labelled stream with no model request", async () => {
+    const { mock, app } = await loadPlugin();
+    const request = vi.fn();
+    vi.stubGlobal("fetch", request);
+    mock.commands.get("replay-gallery")?.callback?.();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Replay — recorded stream, no model call");
+    expect([...dialog.querySelectorAll(".setting-item-name")].map((el) => el.textContent)).toEqual([
+      "Task dashboard", "Reading list", "Project tracker", "Tag explorer",
+    ]);
+    dialog.querySelector("button")!.click();
+    await vi.waitFor(() => expect(app.workspace.getLeavesOfType("openui-chat")).toHaveLength(1));
+    const pane = app.workspace.getLeavesOfType("openui-chat")[0].view!.contentEl;
+    await vi.waitFor(() => expect(pane.querySelector(".openui-replay-banner")?.textContent).toBe("Replay — recorded stream, no model call"));
+    await vi.waitFor(() => expect(pane.querySelector('[role="status"]')?.textContent).toBe("Done"), { timeout: 3000 });
+    expect(pane.textContent).toContain("0 matching tasks");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("replays all four note blocks against real vault tool fixtures and submits the project form", async () => {
+    const { app, mock, plugin } = await loadPlugin();
+    plugin.updateSettings({ confirmVaultWrites: false });
+    const book = await app.vault.create("Book.md", "- [ ] Read the chapter\n#reading");
+    const project = await app.vault.create("Existing.md", "#project");
+    app.metadataCache.setFileCache(book, {
+      frontmatter: { title: "The Reading Book", author: "Mira Jones", status: "Started" },
+      tags: [{ tag: "#reading" }],
+      listItems: [{
+        task: " ", parent: -1,
+        position: { start: { line: 0, col: 0, offset: 0 }, end: { line: 0, col: 18, offset: 18 } },
+      }],
+    });
+    app.metadataCache.setFileCache(project, { tags: [{ tag: "#project" }] });
+    const process = mock.codeBlocks.get("openui-stream")!;
+    const blocks = ["task-dashboard", "reading-list", "project-tracker", "tag-explorer"].map((name, i) => {
+      const el = container();
+      process(name, el, context("Showcase.md", i * 5));
+      return el;
+    });
+    await vi.waitFor(() => blocks.forEach((block) => {
+      expect(block.querySelector('[role="status"]')?.textContent).toBe("Done");
+      expect(block.querySelector("details.openui-diagnostics")?.hasAttribute("hidden")).toBe(true);
+    }), { timeout: 3000 });
+    expect(blocks[0].textContent).toContain("Read the chapter");
+    expect(blocks[1].textContent).toContain("The Reading Book");
+    expect(blocks[1].textContent).toContain("Mira Jones");
+    expect(blocks[2].textContent).toContain("Existing");
+    const picker = blocks[3].querySelector("select")!;
+    picker.value = "#reading";
+    picker.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(blocks[3].textContent).toContain("Book.md"));
+
+    [...blocks[0].querySelectorAll("button")].find((button) => button.textContent === "Complete")!.click();
+    await vi.waitFor(async () => expect(await app.vault.read(book)).toContain("- [x] Read the chapter"));
+    enter(blocks[2].querySelector("input")!, "Launch plan.md");
+    enter(blocks[2].querySelector("textarea")!, "Plan the release");
+    [...blocks[2].querySelectorAll("button")].find((button) => button.textContent === "Create project")!.click();
+    await vi.waitFor(() => expect(blocks[2].textContent).toContain("Created Launch plan.md"));
+    expect(await app.vault.read(app.vault.getFileByPath("Launch plan.md")!)).toContain("Plan the release");
+  });
+});

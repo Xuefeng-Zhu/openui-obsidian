@@ -1,0 +1,8 @@
+root = Stack([header, summary, booksTable])
+header = InlineHeader("Reading list", "Books from notes tagged #reading. Add author and status to the note properties.")
+summary = TextContent(@Count(books) + " books in the vault", "small-heavy")
+booksTable = Table([titles, authors, statuses])
+titles = Col("Book", @Each(books, "book", book.frontmatter.title || book.title))
+authors = Col("Author", @Each(books, "book", book.frontmatter.author || "—"))
+statuses = Col("Status", @Each(books, "book", book.frontmatter.status || "To read"))
+books = Query("search_notes", {query: "#reading", limit: 30}, [])

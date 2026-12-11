@@ -1,0 +1,14 @@
+root = Stack([header, filters, summary, table])
+header = InlineHeader("Task dashboard", "Filter tasks across your Markdown notes.")
+$status = "open"
+$search = ""
+filters = Stack([search, status], "row", "s", "end", "start", true)
+search = Input("search", "Search task text", "text", null, $search)
+status = Select("status", [SelectItem("open", "Open"), SelectItem("done", "Done"), SelectItem("all", "All")], "Status", null, $status)
+summary = TextContent(@Count(tasks) + " matching tasks", "small-heavy")
+table = Table([Col("Task", @Each(tasks, "t", t.text)), Col("Note", @Each(tasks, "t", t.path)), Col("Toggle", toggles, "action")])
+toggles = @Each(tasks, "t", Button(t.completed ? "Reopen" : "Complete", Action([@Set($path, t.path), @Set($line, t.line), @Run(toggle)]), "secondary"))
+tasks = Query("list_tasks", {query: $search, status: $status}, [])
+toggle = Mutation("toggle_task", {path: $path, line: $line})
+$path = ""
+$line = 1

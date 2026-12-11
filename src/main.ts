@@ -11,6 +11,8 @@ import { ConfirmWriteModal, PromptModal, SystemPromptModal } from "./modals";
 import { ChatView, chatViewType } from "./chat";
 import { streamCompletion, type ChatMessage } from "./llm";
 import { NoteStreams, type NoteDraft } from "./note-stream";
+import { ReplayGallery, recordings, replay, replayLabel, type Recording } from "./replay";
+import { streamInBatches } from "./stream";
 import { registerVaultTools } from "./vault-tools";
 import { loadSettings, OpenUISettingTab, type OpenUISettings } from "./settings";
 
@@ -19,6 +21,8 @@ type BlockLocation = { path: string; key: string; docId: string; line?: number }
 class OpenUIBlock extends MarkdownRenderChild {
   private renderer?: OpenUIRenderer;
   private streaming = false;
+  private playback?: AbortController;
+  private banner?: HTMLElement;
 
   constructor(
     el: HTMLElement,
@@ -27,6 +31,7 @@ class OpenUIBlock extends MarkdownRenderChild {
     private readonly state: BlockStateStore,
     private source: string,
     private readonly detach: () => void,
+    readonly isReplay: boolean,
   ) {
     super(el);
   }
@@ -42,13 +47,17 @@ class OpenUIBlock extends MarkdownRenderChild {
         onStateUpdate: (values) => { if (path && this.plugin.settings.persistState) this.state.set(path, key, values); },
       }),
     });
+    if (this.isReplay) {
+      this.playReplay();
+      return;
+    }
     const draft = this.plugin.noteStreams.draft;
     if (draft && this.matchesDraft(draft)) this.update(draft.source, true);
     else this.renderer.replace(this.source);
   }
 
   matchesDraft(draft: NoteDraft) {
-    return this.location.path === draft.path &&
+    return !this.isReplay && this.location.path === draft.path &&
       (this.location.line === undefined ? this.source.trim() === draft.source.trim() : this.location.line === draft.line);
   }
 
@@ -56,11 +65,40 @@ class OpenUIBlock extends MarkdownRenderChild {
     if (this.source === source && this.streaming === streaming) return;
     this.source = source;
     this.streaming = streaming;
-    this.renderer?.replace(source, streaming);
+    if (this.isReplay) this.playReplay();
+    else this.renderer?.replace(source, streaming);
   }
 
   refreshDraft(draft: NoteDraft, streaming: boolean, publish: boolean) {
     if (this.matchesDraft(draft)) this.update(publish ? draft.source : this.source, streaming);
+  }
+
+  private playReplay() {
+    const renderer = this.renderer;
+    if (!renderer) return;
+    this.playback?.abort();
+    const recording = recordings.find(({ id }) => id === this.source.trim());
+    this.banner ??= this.containerEl.createDiv({ cls: "openui-replay-banner", prepend: true, text: replayLabel });
+    renderer.replace("", !!recording);
+    if (!recording) {
+      renderer.announce("Choose a replay: " + recordings.map(({ id }) => id).join(", "));
+      return;
+    }
+    const playback = this.playback = new AbortController();
+    renderer.announce("Streaming…");
+    void streamInBatches(replay(recording, playback.signal), playback, this.plugin.settings.renderThrottleMs, (chunk) => {
+      if (!playback.signal.aborted) renderer.push(chunk);
+    }).then(() => {
+      if (!playback.signal.aborted) {
+        renderer.end();
+        renderer.announce("Done");
+      }
+    }).catch(() => {
+      if (this.playback === playback && this.renderer === renderer) {
+        renderer.end();
+        renderer.announce("Error — Could not replay this recording.");
+      }
+    });
   }
 
   reset() {
@@ -69,13 +107,16 @@ class OpenUIBlock extends MarkdownRenderChild {
   }
 
   onunload() {
+    this.playback?.abort();
+    this.banner?.remove();
     if (this.renderer) this.plugin.disposeRenderer(this.renderer);
     this.renderer = undefined;
     this.detach();
   }
 
   private action(action: ActionEvent) {
-    this.plugin.handleAction(this.containerEl, action, this.location.path, this.renderer?.state ?? {}, this.source);
+    this.plugin.handleAction(this.containerEl, action, this.location.path, this.renderer?.state ?? {},
+      (this.isReplay ? recordings.find(({ id }) => id === this.source.trim())?.source : this.source) ?? "");
   }
 }
 
@@ -98,6 +139,7 @@ export default class OpenUIPlugin extends Plugin {
   private openingChat?: Promise<ChatView | undefined>;
   private promptModal?: SystemPromptModal;
   private askModal?: PromptModal;
+  private replayGallery?: ReplayGallery;
   readonly noteStreams = new NoteStreams(this, (draft, streaming, publish) => {
     for (const block of this.blocks.values()) block.refreshDraft(draft, streaming, publish);
   });
@@ -132,6 +174,12 @@ export default class OpenUIPlugin extends Plugin {
     }
     await workspace.revealLeaf(leaf);
     return leaf.view instanceof ChatView ? leaf.view : undefined;
+  }
+
+  private async play(recording: Recording) {
+    const path = this.noteEditor?.file?.path ?? this.app.workspace.getActiveFile()?.path ?? "";
+    const chat = await this.openChat();
+    await chat?.showResponse(recording.title, path, (signal) => replay(recording, signal), undefined, replayLabel);
   }
 
   complete(messages: ChatMessage[], signal: AbortSignal) {
@@ -255,6 +303,13 @@ export default class OpenUIPlugin extends Plugin {
     });
     this.addCommand({ id: "open-chat", name: "Open chat", callback: () => { void this.openChat(); } });
     this.addCommand({
+      id: "replay-gallery", name: "Open replay gallery", callback: () => {
+        this.replayGallery?.close();
+        this.replayGallery = new ReplayGallery(this.app, (recording) => { void this.play(recording); });
+        this.replayGallery.open();
+      },
+    });
+    this.addCommand({
       id: "show-system-prompt", name: "Show system prompt", callback: () => {
         this.promptModal?.close();
         this.promptModal = new SystemPromptModal(this.app, this.systemPrompt);
@@ -268,6 +323,7 @@ export default class OpenUIPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("rename", this.refreshVaultQueries));
     this.registerEvent(this.app.vault.on("delete", this.refreshVaultQueries));
     this.registerMarkdownCodeBlockProcessor("openui", (source, el, context) => this.processBlock(source, el, context));
+    this.registerMarkdownCodeBlockProcessor("openui-stream", (source, el, context) => this.processBlock(source, el, context, true));
     this.addCommand({
       id: "reset-note-state",
       name: "Reset OpenUI state in current note",
@@ -288,6 +344,7 @@ export default class OpenUIPlugin extends Plugin {
     clearTimeout(this.vaultRefresh);
     this.promptModal?.close();
     this.askModal?.close();
+    this.replayGallery?.close();
     this.noteStreams.cancel(true);
     for (const leaf of this.app.workspace.getLeavesOfType(chatViewType)) leaf.detach();
     for (const modal of this.writeModals) modal.close();
@@ -296,9 +353,9 @@ export default class OpenUIPlugin extends Plugin {
     for (const renderer of this.renderers) this.disposeRenderer(renderer);
   }
 
-  private processBlock(source: string, el: HTMLElement, context: MarkdownPostProcessorContext) {
+  private processBlock(source: string, el: HTMLElement, context: MarkdownPostProcessorContext, replayBlock = false) {
     const current = this.blocks.get(el);
-    if (current?.location.path === context.sourcePath) {
+    if (current?.location.path === context.sourcePath && current.isReplay === replayBlock) {
       const draft = this.noteStreams.draft;
       if (draft && current.matchesDraft(draft)) current.update(draft.source, true);
       else current.update(source);
@@ -308,7 +365,7 @@ export default class OpenUIPlugin extends Plugin {
     const location = this.locationOf(source, el, context);
     const block = new OpenUIBlock(el, this, location, this.state, source, () => {
       if (this.blocks.get(el) === block) this.blocks.delete(el);
-    });
+    }, replayBlock);
     this.blocks.set(el, block);
     context.addChild(block);
   }

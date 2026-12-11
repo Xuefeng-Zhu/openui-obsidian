@@ -1,0 +1,9 @@
+root = Stack([header, picker, count, matches])
+header = InlineHeader("Tag explorer", "Browse inline and frontmatter tags, including nested tags.")
+$tag = "#"
+options = @Each(tags, "t", SelectItem(t.tag, t.tag + " (" + t.count + ")"))
+picker = Select("tag", options, "Choose a tag", null, $tag)
+count = TextContent($tag == "#" ? @Count(tags) + " distinct tags" : @Count(notes) + " matching notes", "small-heavy")
+matches = Table([Col("Note", @Each(notes, "note", note.path)), Col("Excerpt", @Each(notes, "note", note.excerpt))])
+tags = Query("list_tags", {}, [])
+notes = Query("search_notes", {query: $tag, limit: 25}, [])

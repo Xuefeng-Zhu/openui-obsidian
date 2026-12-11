@@ -253,3 +253,11 @@
   gap: var(--size-4-2);
   margin-top: var(--size-4-2);
 }
+
+.openui-replay-banner {
+  padding: var(--size-4-2);
+  border-inline-start: var(--border-width) solid var(--interactive-accent);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}

@@ -1,0 +1,26 @@
+[
+  {
+    "id": "task-dashboard",
+    "title": "Task dashboard",
+    "description": "Filter tasks by text or status and toggle their checkboxes.",
+    "frames": [[0, 24], [120, 82], [100, 95], [120, 144], [140, 188], [130, 126], [110, 132], [140, 145]]
+  },
+  {
+    "id": "reading-list",
+    "title": "Reading list",
+    "description": "Find notes tagged #reading and show their author and status properties.",
+    "frames": [[0, 29], [120, 98], [85, 75], [130, 94], [130, 132], [140, 171]]
+  },
+  {
+    "id": "project-tracker",
+    "title": "Project tracker",
+    "description": "Browse project notes and create a new one from a form.",
+    "frames": [[0, 26], [120, 110], [110, 128], [140, 186], [150, 160], [110, 155], [130, 158], [120, 143]]
+  },
+  {
+    "id": "tag-explorer",
+    "title": "Tag explorer",
+    "description": "Choose a tag to find matching notes and excerpts.",
+    "frames": [[0, 25], [105, 100], [110, 90], [140, 112], [120, 110], [110, 185]]
+  }
+]

@@ -1,0 +1,12 @@
+root = Stack([header, projects, newProject, result])
+header = InlineHeader("Project tracker", "Create a project note and review existing projects in the vault.")
+projects = Table([Col("Project", @Each(notes, "note", note.title)), Col("Path", @Each(notes, "note", note.path))])
+notes = Query("search_notes", {query: "#project", limit: 20}, [])
+newProject = Form("new-project", controls, [pathField, summaryField])
+pathField = FormControl("Note path", Input("path", "Launch plan.md", "text", {required: true, pattern: ".+[.]md$"}, $path), "Use an existing folder or create the note at the vault root.")
+summaryField = FormControl("Summary", TextArea("summary", "What does this project aim to deliver?", 3, {required: true}, $summary))
+controls = Buttons([Button("Create project", Action([@Run(create), @Run(notes), @Reset($path, $summary)]))])
+result = TextContent(create.status == "success" ? "Created " + create.data.path : "", "small")
+create = Mutation("create_note", {path: $path, content: "# Project\n\n#project\n\n" + $summary + "\n"})
+$path = ""
+$summary = ""
