@@ -47,7 +47,7 @@ export class PromptModal extends Modal {
     };
     new Setting(input).setName(this.labels.input).addTextArea((field) => {
       field.inputEl.setAttribute("aria-label", this.labels.input);
-      field.inputEl.addEventListener("keydown", run);
+      field.inputEl.onkeydown = run;
       field.onChange((value) => { prompt = value; });
       field.inputEl.focus();
     });

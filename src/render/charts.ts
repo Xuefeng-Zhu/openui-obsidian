@@ -268,7 +268,7 @@ export const chart: Builder = (node) => {
       values.forEach((value) => tr.createEl("td", { text: value }));
     }
   };
-  details.addEventListener("toggle", showData);
+  node.on(details, "toggle", showData);
   const component = node.el.dataset.component!;
   let previous = "";
   let retained = new Map<string, SVGElement>();

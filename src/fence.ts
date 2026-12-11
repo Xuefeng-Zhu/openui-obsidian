@@ -7,10 +7,10 @@ export interface OpenUIFence {
   source: string;
 }
 
-export function findOpenUIFence(doc: Text, offset: number): OpenUIFence | undefined {
+export function findOpenUIFence(doc: Text, offset: number, searchFromLine = 1): OpenUIFence | undefined {
   const cursorLine = doc.lineAt(offset).number;
   let opening: { marker: string; line: number; from: number; body: number; openui: boolean } | undefined;
-  for (let number = 1; number <= doc.lines; number++) {
+  for (let number = searchFromLine; number <= doc.lines; number++) {
     const line = doc.line(number);
     if (!opening) {
       if (number > cursorLine) return;

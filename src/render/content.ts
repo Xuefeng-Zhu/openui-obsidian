@@ -130,7 +130,7 @@ export const gallery: Builder = (node) => {
   previous.onclick = () => show(selected - 1);
   next.onclick = () => show(selected + 1);
   dialog.onclick = (event) => { if (event.target === dialog) dismiss(); };
-  dialog.addEventListener("cancel", (event) => { event.preventDefault(); dismiss(); });
+  node.on(dialog, "cancel", (event) => { event.preventDefault(); dismiss(); });
   dialog.onkeydown = (event) => {
     if (event.key === "Escape") { event.preventDefault(); dismiss(); }
     if (event.key === "ArrowLeft") { event.preventDefault(); show(selected - 1); }

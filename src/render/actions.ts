@@ -21,7 +21,7 @@ function validateForm(scope: Scope): boolean {
 
 export function onAction(node: DomNode, button: ButtonComponent) {
   let activate = () => {};
-  button.onClick(() => activate());
+  node.on(button.buttonEl, "click", () => activate());
   return (label: string, scope: Scope, action?: unknown, primary = false) => {
     button.setDisabled(node.host.view.isStreaming);
     activate = () => {

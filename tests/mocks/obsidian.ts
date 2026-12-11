@@ -52,6 +52,7 @@ export class Events {
   }
   offref(ref: EventRef) { ref.off(); }
   trigger(name: string, ...args: unknown[]) { this.listeners.get(name)?.forEach((cb) => cb(...args)); }
+  listenerCount() { return [...this.listeners.values()].reduce((count, group) => count + group.size, 0); }
 }
 
 export class Component {

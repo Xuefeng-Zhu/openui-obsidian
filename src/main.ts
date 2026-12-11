@@ -1,7 +1,8 @@
 import {
-  MarkdownRenderChild, MarkdownView, Notice, Plugin,
-  type Component, type MarkdownFileInfo, type MarkdownPostProcessorContext,
+  Component, MarkdownRenderChild, MarkdownView, Notice, Plugin,
+  type MarkdownFileInfo, type MarkdownPostProcessorContext,
 } from "obsidian";
+import type { ViewUpdate } from "@codemirror/view";
 import { BuiltinActionType, type ActionEvent } from "@openuidev/lang-core";
 import { OpenUIRenderer, type RendererOptions } from "./render";
 import { webUrl } from "./render/dom";
@@ -9,6 +10,7 @@ import { BlockStateStore, sourceHash } from "./state";
 import { ExtensionRegistry } from "./core/extensions";
 import { ConfirmWriteModal, PromptModal, SystemPromptModal } from "./modals";
 import { ChatView, chatViewType } from "./chat";
+import { findOpenUIFence } from "./fence";
 import { streamCompletion, type ChatMessage } from "./llm";
 import { NoteStreams, type NoteDraft } from "./note-stream";
 import { ReplayGallery, recordings, replay, replayLabel, type Recording } from "./replay";
@@ -20,11 +22,13 @@ export type { OpenUIApi } from "./core/extensions";
 
 type BlockLocation = { path: string; key: string; docId: string; line?: number };
 
-class OpenUIBlock extends MarkdownRenderChild {
+class OpenUIBlock extends Component {
+  private readonly element: HTMLElement;
   private renderer?: OpenUIRenderer;
   private streaming = false;
   private playback?: AbortController;
   private banner?: HTMLElement;
+  private focused?: HTMLElement;
 
   constructor(
     el: HTMLElement,
@@ -32,17 +36,23 @@ class OpenUIBlock extends MarkdownRenderChild {
     readonly location: BlockLocation,
     private readonly state: BlockStateStore,
     private source: string,
-    private readonly detach: () => void,
     readonly isReplay: boolean,
   ) {
-    super(el);
+    super();
+    this.element = el.createDiv("openui-block-host");
   }
 
   onload() {
     const { key, path } = this.location;
     // Capture the stored state once. In-progress changes already live in this runtime.
     const initial = this.plugin.settings.persistState ? this.state.get(path, key) : undefined;
-    this.renderer = this.plugin.createRenderer(this.containerEl, this, path, {
+    this.registerDomEvent(this.element, "focusin", (event) => {
+      if (event.target instanceof HTMLElement) this.focused = event.target;
+    });
+    this.registerDomEvent(this.element, "focusout", (event) => {
+      if (event.relatedTarget || this.element.isConnected) this.focused = undefined;
+    });
+    this.renderer = this.plugin.createRenderer(this.element, this, path, {
       initialState: () => initial,
       callbacks: () => ({
         onAction: (event) => this.action(event),
@@ -54,8 +64,52 @@ class OpenUIBlock extends MarkdownRenderChild {
       return;
     }
     const draft = this.plugin.noteStreams.draft;
-    if (draft && this.matchesDraft(draft)) this.update(draft.source, true);
-    else this.renderer.replace(this.source);
+    if (draft && this.matchesDraft(draft)) {
+      this.source = draft.source;
+      this.streaming = true;
+    }
+    this.renderer.replace(this.source, this.streaming);
+  }
+
+  reattach(host: HTMLElement) {
+    const doc = host.ownerDocument;
+    const focus = this.focused;
+    const scroll = [...this.element.querySelectorAll<HTMLElement>("*")]
+      .filter((el) => el.scrollTop || el.scrollLeft)
+      .map((el) => ({ el, top: el.scrollTop, left: el.scrollLeft }));
+    const selection = focus instanceof HTMLInputElement || focus instanceof HTMLTextAreaElement
+      ? [focus.selectionStart, focus.selectionEnd, focus.selectionDirection] as const : undefined;
+    host.append(this.element);
+    if (focus?.isConnected && (!doc.activeElement || doc.activeElement === doc.body) && !focus.closest("[hidden]")) {
+      focus.focus({ preventScroll: true });
+      if ((focus instanceof HTMLInputElement || focus instanceof HTMLTextAreaElement) &&
+        selection && selection[0] !== null && selection[1] !== null) {
+        focus.setSelectionRange(selection[0], selection[1], selection[2] ?? undefined);
+      }
+    }
+    for (const { el, top, left } of scroll) {
+      el.scrollTop = top;
+      el.scrollLeft = left;
+    }
+  }
+
+  syncEditor(update: ViewUpdate, draft?: NoteDraft) {
+    const { line } = this.location;
+    const previous = update.startState.doc;
+    if (this.isReplay || line === undefined || line >= previous.lines) return;
+    const before = previous.line(line + 1);
+    const oldFence = findOpenUIFence(previous, before.from, before.number);
+    if (!oldFence || oldFence.source.trim() !== this.source.trim()) return;
+    const doc = update.state.doc;
+    const start = update.changes.mapPos(oldFence.from, 1);
+    const end = update.changes.mapPos(oldFence.to, -1);
+    const after = doc.lineAt(start);
+    if (start !== after.from || start >= end) return;
+    const fence = findOpenUIFence(doc, after.from, after.number);
+    if (!fence || fence.to > end) return;
+    this.location.line = after.number - 1;
+    if (draft && this.matchesDraft(draft, fence.source)) this.update(draft.source, true);
+    else this.update(fence.source);
   }
 
   matchesDraft(draft: NoteDraft, source = this.source) {
@@ -80,7 +134,7 @@ class OpenUIBlock extends MarkdownRenderChild {
     if (!renderer) return;
     this.playback?.abort();
     const recording = recordings.find(({ id }) => id === this.source.trim());
-    this.banner ??= this.containerEl.createDiv({ cls: "openui-replay-banner", prepend: true, text: replayLabel });
+    this.banner ??= this.element.createDiv({ cls: "openui-replay-banner", prepend: true, text: replayLabel });
     renderer.replace("", !!recording);
     if (!recording) {
       renderer.announce("Choose a replay: " + recordings.map(({ id }) => id).join(", "));
@@ -113,13 +167,20 @@ class OpenUIBlock extends MarkdownRenderChild {
     this.banner?.remove();
     if (this.renderer) this.plugin.disposeRenderer(this.renderer);
     this.renderer = undefined;
-    this.detach();
+    this.focused = undefined;
+    this.element.remove();
   }
 
   private action(action: ActionEvent) {
-    this.plugin.handleAction(this.containerEl, action, this.location.path, this.renderer?.state ?? {},
+    this.plugin.handleAction(this.element, action, this.location.path, this.renderer?.state ?? {},
       (this.isReplay ? recordings.find(({ id }) => id === this.source.trim())?.source : this.source) ?? "");
   }
+}
+
+class BlockMount extends MarkdownRenderChild {
+  constructor(el: HTMLElement, private readonly block: OpenUIBlock, private readonly release: () => void) { super(el); }
+  onload() { this.block.load(); }
+  onunload() { this.release(); }
 }
 
 export default class OpenUIPlugin extends Plugin {
@@ -204,6 +265,12 @@ export default class OpenUIPlugin extends Plugin {
 
   disposeRenderer(renderer: OpenUIRenderer) {
     if (this.renderers.delete(renderer)) renderer.dispose();
+  }
+
+  syncEditor(path: string, update: ViewUpdate) {
+    for (const block of this.blocks.values()) {
+      if (block.location.path === path) block.syncEditor(update, this.noteStreams.draft);
+    }
   }
 
   get systemPrompt() { return this.extensions.library.prompt(); }
@@ -378,22 +445,38 @@ export default class OpenUIPlugin extends Plugin {
   }
 
   private processBlock(source: string, el: HTMLElement, context: MarkdownPostProcessorContext, replayBlock = false) {
-    const current = this.blocks.get(el);
-    if (current?.location.path === context.sourcePath && current.isReplay === replayBlock) {
-      const line = context.getSectionInfo(el)?.lineStart;
-      if (line !== undefined && line >= 0) current.location.line = line;
-      const draft = this.noteStreams.draft;
-      if (draft && current.matchesDraft(draft, source)) current.update(draft.source, true);
-      else current.update(source);
-      return;
-    }
-    current?.unload();
     const location = this.locationOf(source, el, context);
-    const block = new OpenUIBlock(el, this, location, this.state, source, () => {
-      if (this.blocks.get(el) === block) this.blocks.delete(el);
-    }, replayBlock);
-    this.blocks.set(el, block);
-    context.addChild(block);
+    const current = this.blocks.get(el);
+    const matches = (block: OpenUIBlock | undefined): block is OpenUIBlock => !!block &&
+      block.location.path === location.path && block.location.docId === location.docId && block.isReplay === replayBlock;
+    let block = matches(current) ? current : undefined;
+    if (!block) {
+      current?.unload();
+      const detached = Array.from(this.blocks).find(([host, candidate]) => !host.isConnected &&
+        host.ownerDocument === el.ownerDocument && matches(candidate) && location.line !== undefined &&
+        candidate.location.line === location.line);
+      if (detached) {
+        this.blocks.delete(detached[0]);
+        block = detached[1];
+        block.reattach(el);
+      } else block = new OpenUIBlock(el, this, location, this.state, source, replayBlock);
+      const mounted = block;
+      this.blocks.set(el, mounted);
+      context.addChild(new BlockMount(el, mounted, () => {
+        const release = () => {
+          if (this.blocks.get(el) !== mounted) return;
+          this.blocks.delete(el);
+          mounted.unload();
+        };
+        // A preview update can replace its host and unload the old child in either order.
+        if (el.isConnected || this.stopped) release();
+        else queueMicrotask(release);
+      }));
+    }
+    if (location.line !== undefined) block.location.line = location.line;
+    const draft = this.noteStreams.draft;
+    if (draft && block.matchesDraft(draft, source)) block.update(draft.source, true);
+    else block.update(source);
   }
 
   private locationOf(source: string, el: HTMLElement, context: MarkdownPostProcessorContext): BlockLocation {

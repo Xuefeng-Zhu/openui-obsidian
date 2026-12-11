@@ -8,6 +8,10 @@ export async function streamInBatches(
   let pending = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failure: unknown;
+  const stop = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
 
   const flush = () => {
     timer = undefined;
@@ -22,6 +26,7 @@ export async function streamInBatches(
     }
   };
 
+  signal.addEventListener("abort", stop, { once: true });
   try {
     for await (const token of tokens) {
       if (signal.aborted) break;
@@ -30,7 +35,8 @@ export async function streamInBatches(
       else timer ??= setTimeout(flush, delay);
     }
   } finally {
-    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+    stop();
     if (failure) throw failure;
     flush();
     if (failure) throw failure;

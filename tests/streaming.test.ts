@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { streamInBatches } from "../src/stream";
 import { enter, flush, mountRenderer } from "./render-helper";
 
 let mounted: ReturnType<typeof mountRenderer> | undefined;
@@ -101,5 +102,43 @@ describe("Native streaming reconciliation", () => {
     expect(document.activeElement).toBe(input);
     expect([input.selectionStart, input.selectionEnd, input.value]).toEqual([1, 3, "typed"]);
     expect(el.querySelector('[data-statement="label"]')?.textContent).toBe("typed");
+  });
+
+  it("coalesces 360 token deltas into 12 commits and inserts each streamed node once", async () => {
+    const { el, renderer } = mounted = mountRenderer();
+    const names = Array.from({ length: 180 }, (_, index) => "item" + index);
+    renderer.push("root = Stack([" + names.join(", ") + "])\n");
+    const stack = el.querySelector(".openui-stack")!;
+    const observer = new MutationObserver(() => {});
+    observer.observe(stack, { childList: true, attributes: true, subtree: true });
+    const controller = new AbortController();
+    let commits = 0;
+    const records: MutationRecord[] = [];
+    vi.useFakeTimers();
+    try {
+      await streamInBatches((async function* () {
+        for (const [index, name] of names.entries()) {
+          yield name + ' = TextContent("';
+          yield name + '")\n';
+          if ((index + 1) % 15 === 0) await vi.advanceTimersByTimeAsync(20);
+        }
+      })(), controller, 20, (chunk) => {
+        commits++;
+        renderer.push(chunk);
+        records.push(...observer.takeRecords());
+      });
+      renderer.end();
+      records.push(...observer.takeRecords());
+      expect(commits).toBe(12);
+      expect(el.querySelector(".openui-stack")).toBe(stack);
+      expect(stack.children).toHaveLength(names.length);
+      expect(records.flatMap(({ addedNodes }) => [...addedNodes])).toEqual([...stack.children]);
+      expect(records.flatMap(({ removedNodes }) => [...removedNodes])).toEqual([]);
+      expect(records.filter(({ type }) => type === "attributes")).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      observer.disconnect();
+      vi.useRealTimers();
+    }
   });
 });

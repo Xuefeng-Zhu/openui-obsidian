@@ -132,10 +132,19 @@ export const accordion: Builder = (node) => {
   const contents = node.el.createDiv("openui-accordion");
   let previousCount = 0;
   let interacted = false;
-  contents.addEventListener("click", (event) => {
-    if (event.target instanceof Element && event.target.closest("summary")) interacted = true;
+  node.on(contents, "click", (event) => {
+    const target = event.target instanceof Element ? event.target.closest("summary")?.parentElement : undefined;
+    if (!(target instanceof HTMLDetailsElement) || target.parentElement?.parentElement !== contents) return;
+    event.preventDefault();
+    interacted = true;
+    const open = !target.open;
+    for (const item of contents.children) {
+      const details = item.firstElementChild;
+      if (details instanceof HTMLDetailsElement && details !== target && details.open) details.open = false;
+    }
+    target.open = open;
   });
-  contents.addEventListener("toggle", (event) => {
+  node.on(contents, "toggle", (event) => {
     const target = event.target;
     if (!(target instanceof HTMLDetailsElement) || !target.open ||
       target.parentElement?.parentElement !== contents) return;
@@ -256,8 +265,8 @@ export const modal: Builder = (node) => {
   let last = false;
   let dismissed = false;
   close.onclick = () => dismiss();
-  el.addEventListener("cancel", (event) => { event.preventDefault(); dismiss(); });
-  el.addEventListener("click", (event) => { if (event.target === el) dismiss(); });
+  node.on(el, "cancel", (event) => { event.preventDefault(); dismiss(); });
+  node.on(el, "click", (event) => { if (event.target === el) dismiss(); });
   const toggle = (open: boolean) => setDialogOpen(el, open);
   node.cleanup(() => toggle(false));
   return (props, scope) => {

@@ -33,7 +33,7 @@ export class ChatView extends ItemView {
     const composer = this.contentEl.createDiv("openui-composer");
     this.prompt = new TextAreaComponent(composer).setPlaceholder("Ask OpenUI");
     this.prompt.inputEl.setAttribute("aria-label", "Prompt");
-    this.prompt.inputEl.addEventListener("keydown", (event) => {
+    this.registerDomEvent(this.prompt.inputEl, "keydown", (event) => {
       if (event.key === "Enter" && !event.isComposing && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         this.submitPrompt();

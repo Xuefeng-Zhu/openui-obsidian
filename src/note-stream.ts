@@ -244,10 +244,14 @@ export class NoteStreams {
       constructor(private readonly view: EditorView) { manager.editors.add(view); }
 
       update(update: ViewUpdate) {
+        if (!update.docChanged || update.transactions.every((transaction) => transaction.isUserEvent("openui.draft"))) return;
         manager.trackPatch(update);
         const draft = manager.active;
-        if (!draft || draft.editor !== this.view || !update.docChanged ||
-          update.transactions.every((transaction) => transaction.isUserEvent("openui.draft"))) return;
+        const path = this.view.state.field(editorInfoField, false)?.file?.path;
+        if (!draft || draft.editor !== this.view) {
+          if (path) manager.plugin.syncEditor(path, update);
+          return;
+        }
 
         const to = draft.from + draft.fence.text.length;
         if (touches(update.changes, draft.from, to)) {

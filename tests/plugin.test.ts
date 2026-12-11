@@ -122,6 +122,47 @@ describe("Obsidian code blocks", () => {
     expect(details.querySelector("li")).toBeNull();
     expect(el.querySelector("input")).toBe(input);
   });
+
+  it("releases registered DOM and vault listeners and tool timers across 50 block lifecycles", async () => {
+    const { plugin, process, app } = await loadPlugin();
+    const action = vi.fn();
+    plugin.api.registerAction("Probe", action);
+    const read = vi.fn().mockResolvedValue("Loaded");
+    const { z } = await import("zod/v4");
+    plugin.api.registerTool("probe_query", { schema: z.object({}), description: "Probe", kind: "query", run: read });
+    const source = `root = Stack([Button("Probe", @Probe()), Callout("info", "Notice", "Body", $visible), TextContent(data)])
+$visible = true
+data = Query("probe_query", {}, "Pending", 1)`;
+    expect(app.vault.listenerCount()).toBe(4);
+    expect(app.metadataCache.listenerCount()).toBe(2);
+    vi.useFakeTimers();
+    try {
+      const el = container();
+      for (let index = 0; index < 50; index++) {
+        const ctx = context("Lifecycle.md", 0);
+        process(source, el, ctx);
+        const detached = el.querySelector<HTMLButtonElement>("button")!;
+        await vi.advanceTimersByTimeAsync(0);
+        expect(el.textContent).toContain("Loaded");
+        expect(vi.getTimerCount()).toBeGreaterThanOrEqual(2);
+        ctx.owner.unload();
+        detached.click();
+        expect(el.childElementCount).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
+      }
+      app.vault.trigger("modify");
+      expect(vi.getTimerCount()).toBe(1);
+      plugin.unload();
+      expect(app.vault.listenerCount()).toBe(0);
+      expect(app.metadataCache.listenerCount()).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(read).toHaveBeenCalledTimes(50);
+      expect(action).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("OpenUI settings", () => {
@@ -507,6 +548,53 @@ describe("streaming into a Markdown editor", () => {
       finish() { response.enqueue(encoder.encode("data: [DONE]\n\n")); },
     };
   }
+
+  it("keeps the live preview controls and open sections through editor changes and a host replacement", async () => {
+    const { app, process } = await loadPlugin();
+    const path = "Preview.md";
+    const source = `root = Stack([tabs, sections])
+tabs = Tabs([first, second])
+first = TabItem("first", "First", [TextContent("Overview")])
+second = TabItem("second", "Second", [label, Form("entry", Buttons([]), [FormControl("Note", field)])])
+label = TextContent("Original")
+field = Input("note")
+sections = Accordion([AccordionItem("one", "One", [TextContent("First body")]),
+  AccordionItem("two", "Two", [TextContent("Second body")])])`;
+    const { editor } = await openEditor(app, path, "```openui\n" + source + "\n```\n");
+    const original = container();
+    const originalContext = context(path, 0, "live-preview");
+    process(source, original, originalContext);
+    const tabs = [...original.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    tabs[0].focus();
+    tabs[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect(document.activeElement).toBe(tabs[1]);
+    const [, openSection] = [...original.querySelectorAll<HTMLDetailsElement>(".openui-accordion details")];
+    openSection.querySelector("summary")!.click();
+    expect(openSection.open).toBe(true);
+    const input = original.querySelector("input")!;
+    enter(input, "Remember me");
+    input.focus();
+    input.setSelectionRange(1, 4);
+    const pane = input.closest<HTMLElement>('[role="tabpanel"]')!;
+    pane.scrollTop = 32;
+    const index = editor.getValue().indexOf("Original");
+    editor.cm.dispatch({ changes: [{ from: 0, insert: "Title\n" }, { from: index, to: index + 8, insert: "Updated" }] });
+    expect(original.querySelector('[data-statement="label"]')?.textContent).toBe("Updated");
+    expect(original.querySelector("input")).toBe(input);
+
+    original.remove();
+    originalContext.owner.unload();
+    const replacement = container();
+    process(source.replace("Original", "Updated"), replacement, context(path, 1, "live-preview"));
+    await flush();
+    expect(replacement.querySelector("input")).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["Remember me", 1, 4]);
+    expect(pane.scrollTop).toBe(32);
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+    expect(replacement.querySelector('details[data-value="two"]')).toBe(openSection);
+    expect(openSection.open).toBe(true);
+  });
 
   it("opens the editor prompt, renders a partial fence, preserves other edits, and undoes the completed fence together", async () => {
     const { plugin, mock, process, app } = await loadPlugin();

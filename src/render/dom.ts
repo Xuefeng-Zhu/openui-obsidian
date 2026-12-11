@@ -152,6 +152,7 @@ export class DomNode {
   private readonly update: ReturnType<Builder>;
   private readonly slots = new Map<HTMLElement, KeyedList<SlotEntry>>();
   private readonly cleaners: (() => void)[] = [];
+  private events?: Component;
 
   constructor(readonly host: DomHost, element: ElementNode, builder: Builder) {
     this.el = host.document.createElement("div");
@@ -164,6 +165,13 @@ export class DomNode {
 
   render(element: ElementNode, scope: Scope) { this.update(element.props, scope); }
   cleanup(callback: () => void) { this.cleaners.push(callback); }
+
+  on<K extends keyof HTMLElementEventMap>(
+    el: HTMLElement, type: K, callback: (event: HTMLElementEventMap[K]) => void, options?: boolean | AddEventListenerOptions,
+  ) {
+    this.events ??= this.host.owner.addChild(new Component());
+    this.events.registerDomEvent(el, type, callback, options);
+  }
 
   slot(parent: HTMLElement, value: unknown, scope: Scope) {
     let list = this.slots.get(parent);
@@ -233,7 +241,8 @@ export class DomNode {
   dispose() {
     for (const slot of this.slots.values()) slot.dispose();
     this.slots.clear();
-    for (const cleanup of this.cleaners) cleanup();
+    if (this.events) this.host.owner.removeChild(this.events);
+    for (const cleanup of this.cleaners.splice(0)) cleanup();
   }
 }
 

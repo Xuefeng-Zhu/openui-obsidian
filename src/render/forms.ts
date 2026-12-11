@@ -11,11 +11,11 @@ export const form: Builder = (node) => {
   const fields = el.createDiv("openui-fields");
   const buttons = el.createDiv("openui-form-actions");
   const scope: FormScope = { name: "", fields: new Set() };
-  el.addEventListener("submit", (event) => {
+  node.on(el, "submit", (event) => {
     event.preventDefault();
     buttons.querySelector<HTMLButtonElement>('button[data-variant="primary"]:not(:disabled)')?.click();
   });
-  el.addEventListener("keydown", (event) => {
+  node.on(el, "keydown", (event) => {
     const target = event.target;
     if (event.key === "Enter" && !event.isComposing && target instanceof HTMLInputElement &&
       ["text", "email", "password", "number", "url"].includes(target.type)) {
@@ -146,7 +146,7 @@ export const input: Builder = (node) => {
   const component = multiline ? new TextAreaComponent(field.container) : new TextComponent(field.container);
   const el = component.inputEl;
   component.onChange(field.change);
-  el.addEventListener("blur", field.blur);
+  node.on(el, "blur", field.blur);
   return (props, scope) => {
     const value = field.configure(props, scope);
     component.setPlaceholder(text(props.placeholder));
@@ -174,7 +174,7 @@ export function selectOptions(el: HTMLSelectElement, choices: readonly [string, 
 export const select: Builder = (node) => {
   const field = new Field(node, "select");
   const component = new DropdownComponent(field.container).onChange(field.change);
-  component.selectEl.addEventListener("blur", field.blur);
+  node.on(component.selectEl, "blur", field.blur);
   return (props, scope) => {
     const value = field.configure(props, scope);
     const choices: [string, string][] = elements(props.items).map(({ props }) => [text(props.value), text(props.label)]);
@@ -203,8 +203,8 @@ export const datePicker: Builder = (node) => {
     : from.getValue() || null);
   from.onChange(change);
   to.onChange(change);
-  from.inputEl.addEventListener("blur", field.blur);
-  to.inputEl.addEventListener("blur", field.blur);
+  node.on(from.inputEl, "blur", field.blur);
+  node.on(to.inputEl, "blur", field.blur);
   return (props, scope) => {
     const value = field.configure(props, scope);
     range = props.mode === "range";
@@ -233,7 +233,7 @@ export const slider: Builder = (node) => {
       field.change([...values]);
       setText(valueEl, value);
     });
-    control.sliderEl.addEventListener("blur", field.blur);
+    control.sliderEl.onblur = field.blur;
     return {
       el,
       update(item: { index: number; value: number }) {
@@ -295,7 +295,7 @@ export const choiceGroup: Builder = (node) => {
         input.onchange = () => change(input.checked);
       }
       toggle?.onChange(change);
-      control.addEventListener("blur", field.blur);
+      control.onblur = field.blur;
       attr(control, "aria-labelledby", label.id);
       return {
         el,
