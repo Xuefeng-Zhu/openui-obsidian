@@ -285,6 +285,29 @@ append = Mutation("append_to_note", {path: "Demo.md", text: " updated"})`, el, c
   });
 });
 
+describe("OpenUI system prompt", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("shows the active prompt, updates with registrations, and copies the displayed source", async () => {
+    const { plugin, mock } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only" });
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    mock.commands.get("show-system-prompt")!.callback!();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    const source = dialog.querySelector("textarea")!;
+    expect(source.readOnly).toBe(true);
+    expect(source.value).toBe(plugin.systemPrompt);
+    expect(source.value).not.toContain("test-only");
+    const dispose = plugin.api.registerAction("PreviewGreeting", vi.fn());
+    expect(source.value).toContain("@PreviewGreeting()");
+    dialog.querySelector("button")!.click();
+    expect(writeText).toHaveBeenCalledWith(plugin.systemPrompt);
+    dispose();
+    expect(source.value).not.toContain("PreviewGreeting");
+  });
+});
+
 describe("OpenUI chat pane", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -310,6 +333,7 @@ describe("OpenUI chat pane", () => {
     button("Send").click();
     await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
     const first = JSON.parse(String(request.mock.calls[0][1]?.body));
+    expect(first.messages[0].content).toBe(plugin.systemPrompt);
     expect(first.messages[0].content).toContain("search_notes");
     expect(first.messages[1]).toEqual({ role: "user", content: "Build a tracker" });
     send('root = Stack([title, field, next])\ntitle = TextContent("Tracker")\n$label = "Defaults"\n');
@@ -355,17 +379,10 @@ describe("OpenUI chat pane", () => {
     expect(app.workspace.getLeavesOfType("openui-chat")).toHaveLength(1);
   });
 
-  it("shows provider failures through an aria-live status and copies the current system prompt", async () => {
-    const { plugin, mock, app } = await loadPlugin();
+  it("shows provider failures through an aria-live status", async () => {
+    const { plugin, app } = await loadPlugin();
     plugin.updateSettings({ apiKey: "test-only" });
-    const writeText = vi.fn(async () => {});
-    vi.stubGlobal("navigator", { clipboard: { writeText } });
     vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":{"message":"test-only invalid"}}', { status: 401 })));
-    mock.commands.get("show-system-prompt")?.callback?.();
-    const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog.querySelector("textarea")?.value).toBe(plugin.systemPrompt);
-    dialog.querySelector("button")!.click();
-    expect(writeText).toHaveBeenCalledWith(plugin.systemPrompt);
     const view = await plugin.openChat();
     const pane = app.workspace.getLeavesOfType("openui-chat")[0].view!.contentEl;
     expect(view).toBeDefined();

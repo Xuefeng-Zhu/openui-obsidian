@@ -56,18 +56,29 @@ export class PromptModal extends Modal {
 }
 
 export class SystemPromptModal extends Modal {
-  constructor(app: App, private readonly prompt: string) { super(app); }
+  private source?: HTMLTextAreaElement;
+
+  constructor(app: App, private readonly prompt: () => string) { super(app); }
 
   onOpen() {
     this.setTitle("OpenUI system prompt");
-    const source = this.contentEl.createEl("textarea", { cls: "openui-prompt-source", attr: { "aria-label": "System prompt" } });
+    const source = this.source = this.contentEl.createEl("textarea", {
+      cls: "openui-prompt-source", attr: { "aria-label": "System prompt" },
+    });
     source.readOnly = true;
-    source.value = this.prompt;
+    this.refresh();
     new Setting(this.contentEl).addButton((button) => button.setButtonText("Copy prompt")
-      .onClick(() => copyText(this.prompt, "System prompt copied.")));
+      .onClick(() => copyText(source.value, "System prompt copied.")));
   }
 
-  onClose() { this.contentEl.empty(); }
+  refresh() {
+    if (this.source) this.source.value = this.prompt();
+  }
+
+  onClose() {
+    this.source = undefined;
+    this.contentEl.empty();
+  }
 }
 
 export async function copyText(source: string, success: string) {

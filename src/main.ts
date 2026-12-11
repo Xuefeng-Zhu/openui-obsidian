@@ -128,6 +128,7 @@ export default class OpenUIPlugin extends Plugin {
   private readonly extensions = new ExtensionRegistry(() => {
     if (this.stopped) return;
     for (const renderer of this.renderers) renderer.setLibrary(this.extensions.library);
+    this.promptModal?.refresh();
   });
   readonly api = this.extensions.api;
   private readonly writeModals = new Set<ConfirmWriteModal>();
@@ -313,7 +314,7 @@ export default class OpenUIPlugin extends Plugin {
     this.addCommand({
       id: "show-system-prompt", name: "Show system prompt", callback: () => {
         this.promptModal?.close();
-        this.promptModal = new SystemPromptModal(this.app, this.systemPrompt);
+        this.promptModal = new SystemPromptModal(this.app, () => this.systemPrompt);
         this.promptModal.open();
       },
     });
