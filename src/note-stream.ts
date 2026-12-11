@@ -72,7 +72,7 @@ export class NoteStreams {
     }
     const source = mergeStatements(target.source, patch);
     if (source === target.source) return;
-    const fence = fenceFor(source).text;
+    const fence = fenceFor(source, "", "", target.tag).text;
     const line = editor.state.doc.lineAt(from).number - 1;
     editor.dispatch({
       changes: { from, to, insert: fence },

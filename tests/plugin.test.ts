@@ -684,13 +684,13 @@ sections = Accordion([AccordionItem("one", "One", [TextContent("First body")]),
     expect(network.request.mock.calls[0][1]?.signal?.aborted).toBe(true);
   });
 
-  it("applies a pasted §7 patch to the live block, retains field state and supports one undo", async () => {
-    const { mock, app, process } = await loadPlugin();
+  it.each(["openui", "openui-lang"])("applies a pasted §7 patch to the live block, retains field state and supports one undo (%s)", async (tag) => {
+    const { mock, app } = await loadPlugin();
     const source = program.replace("note, echo", "note, echo, gone") + '\ngone = TextContent("Remove me")';
-    const markdown = "Before\n```openui\n" + source + "\n```\nAfter";
+    const markdown = "Before\n```" + tag + "\n" + source + "\n```\nAfter";
     const { editor, note } = await openEditor(app, "Patch.md", markdown);
     const el = container();
-    process(source, el, context("Patch.md", 1));
+    mock.codeBlocks.get(tag)!(source, el, context("Patch.md", 1));
     const input = el.querySelector("input")!;
     enter(input, "Keep this");
     editor.setCursor({ line: 3, ch: 0 });
@@ -709,6 +709,7 @@ sections = Accordion([AccordionItem("one", "One", [TextContent("First body")]),
     expect(el.querySelector('[data-statement="gone"]')).toBeNull();
     expect(editor.getValue()).toContain('\nadded = TextContent($note)\n```\nAfter');
     expect(editor.getValue()).not.toContain("gone");
+    expect(editor.getValue()).toContain("\n```" + tag + "\n");
     expect(editor.undo()).toBe(true);
     expect(editor.getValue()).toBe(markdown);
     expect(el.querySelector('[data-statement="echo"]')?.textContent).toBe("Keep this");

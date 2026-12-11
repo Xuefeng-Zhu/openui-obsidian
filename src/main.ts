@@ -11,7 +11,7 @@ import { ExtensionRegistry } from "./core/extensions";
 import { ConfirmWriteModal, PromptModal, SystemPromptModal } from "./modals";
 import { ChatView, chatViewType } from "./chat";
 import { createProgramParser } from "./core/program";
-import { findOpenUIFence } from "./fence";
+import { findOpenUIFence, openUIFenceTags } from "./fence";
 import { streamCompletion, type ChatMessage } from "./llm";
 import { NoteStreams, type NoteDraft } from "./note-stream";
 import { ReplayGallery, recordings, replay, replayLabel, type Recording } from "./replay";
@@ -419,7 +419,9 @@ export default class OpenUIPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("modify", this.refreshVaultQueries));
     this.registerEvent(this.app.vault.on("rename", this.refreshVaultQueries));
     this.registerEvent(this.app.vault.on("delete", this.refreshVaultQueries));
-    this.registerMarkdownCodeBlockProcessor("openui", (source, el, context) => this.processBlock(source, el, context));
+    for (const tag of openUIFenceTags) {
+      this.registerMarkdownCodeBlockProcessor(tag, (source, el, context) => this.processBlock(source, el, context));
+    }
     this.registerMarkdownCodeBlockProcessor("openui-stream", (source, el, context) => this.processBlock(source, el, context, true));
     this.addCommand({
       id: "reset-note-state",
