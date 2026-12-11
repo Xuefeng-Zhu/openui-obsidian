@@ -212,6 +212,7 @@ export function carousel(node: DomNode, host = node.el) {
     return isElementNode(first) && first.componentId ? first.componentId : String(index);
   }, () => {
     const el = slidesEl.ownerDocument.createElement("section");
+    el.setAttribute("role", "group");
     el.setAttribute("aria-roledescription", "slide");
     return {
       el,
@@ -230,8 +231,8 @@ export function carousel(node: DomNode, host = node.el) {
     next.disabled = active >= entries.length - 1;
     setText(status, entries.length ? (active + 1) + " / " + entries.length : "");
   };
-  prev.onclick = () => { if (active > 0) active--; sync(); };
-  next.onclick = () => { if (active < entries.length - 1) active++; sync(); };
+  node.on(prev, "click", () => { if (active > 0) active--; sync(); });
+  node.on(next, "click", () => { if (active < entries.length - 1) active++; sync(); });
   node.cleanup(() => slides.dispose());
   return (value: unknown, scope: Scope) => {
     entries = array(value).map((slide, index) => ({ slide, index, scope }));
@@ -264,7 +265,7 @@ export const modal: Builder = (node) => {
   let bound = false;
   let last = false;
   let dismissed = false;
-  close.onclick = () => dismiss();
+  node.on(close, "click", () => dismiss());
   node.on(el, "cancel", (event) => { event.preventDefault(); dismiss(); });
   node.on(el, "click", (event) => { if (event.target === el) dismiss(); });
   const toggle = (open: boolean) => setDialogOpen(el, open);

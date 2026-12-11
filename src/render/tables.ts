@@ -58,14 +58,15 @@ export const table: Builder = (node) => {
       return { id: String(index), values: data.map((column) => column[index]) };
     }));
     navigation.hidden = pageCount <= 1;
+    const focused = node.host.document.activeElement;
     previous.disabled = page === 0;
     next.disabled = page >= pageCount - 1;
     setText(status, pageCount > 1 ? (page + 1) + " / " + pageCount : "");
-    if (next.disabled && node.host.document.activeElement === next && !previous.disabled) previous.focus();
-    if (previous.disabled && node.host.document.activeElement === previous && !next.disabled) next.focus();
+    if (next.disabled && focused === next && !previous.disabled) previous.focus();
+    if (previous.disabled && focused === previous && !next.disabled) next.focus();
   };
-  previous.onclick = () => { page--; showPage(); };
-  next.onclick = () => { page++; showPage(); };
+  node.on(previous, "click", () => { page--; showPage(); });
+  node.on(next, "click", () => { page++; showPage(); });
   node.cleanup(() => { columns.dispose(); rows.dispose(); });
   return (props, currentScope) => {
     scope = currentScope;

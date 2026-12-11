@@ -50,6 +50,7 @@ export class ChatView extends ItemView {
   private disposeChat() {
     this.closed = true;
     this.controller?.abort();
+    this.controller = undefined;
     for (const renderer of this.renderers) this.plugin.disposeRenderer(renderer);
     this.renderers.clear();
     this.history.length = 0;
@@ -121,7 +122,7 @@ export class ChatView extends ItemView {
     let status = "Done";
     try {
       await streamInBatches(tokens(controller.signal), controller, settings.renderThrottleMs, (chunk) => {
-        if (this.closed) return;
+        if (this.controller !== controller) return;
         const atEnd = this.transcript.scrollHeight - this.transcript.scrollTop - this.transcript.clientHeight < 36;
         source += chunk;
         renderer.push(chunk);
@@ -133,8 +134,8 @@ export class ChatView extends ItemView {
         status = "Error — " + safeErrorMessage(error, settings.apiKey);
       }
     } finally {
-      this.controller = undefined;
-      if (!this.closed) {
+      if (this.controller === controller) {
+        this.controller = undefined;
         renderer.end();
         if (status === "Done" && source.trim()) remember?.(source);
         renderer.announce(controller.signal.aborted && status === "Done" ? "Stopped" : status);

@@ -132,7 +132,7 @@ function cartesian(component: string, props: Props, height: number): Mark[] {
       }
       if (component === "AreaChart") {
         marks.push(mark("path", "area-" + index, {
-          d: d + " L " + points.at(-1)![0] + " " + baseline + " H " + points[0][0] + " Z",
+          d: d + " L " + points[points.length - 1][0] + " " + baseline + " H " + points[0][0] + " Z",
           class: cls + " openui-chart-area",
         }));
       }

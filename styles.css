@@ -254,6 +254,7 @@
 }
 .openui-dialog[data-size="sm"] { width: min(90vw, calc(var(--size-4-16) * 6)); }
 .openui-dialog[data-size="lg"] { width: min(90vw, calc(var(--size-4-16) * 12)); }
+.openui-dialog:not([open]) { display: none; }
 .openui-dialog::backdrop { background: var(--background-modifier-cover); }
 .openui-dialog-header { display: flex; justify-content: space-between; gap: var(--size-4-2); margin-block-end: var(--size-4-3); }
 

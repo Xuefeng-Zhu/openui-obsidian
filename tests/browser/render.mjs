@@ -4,8 +4,10 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright";
+import { webviewOptions } from "../../scripts/webview-build.mjs";
 
 const renderer = await build({
+  ...webviewOptions,
   entryPoints: [fileURLToPath(new URL("./entry.ts", import.meta.url))],
   alias: { obsidian: fileURLToPath(new URL("../mocks/obsidian.ts", import.meta.url)) },
   bundle: true,
@@ -152,7 +154,10 @@ test("retains readable theme colors and confines overflow to cards, code and tab
 test("operates native keyboard controls, announces updates and honors reduced motion", async () => {
   const page = await browser.newPage({ reducedMotion: "reduce" });
   try {
+    await page.addInitScript(() => { delete Object.hasOwn; });
+    await page.goto("about:blank");
     await mount(page, source, "300px", "openui-chat");
+    assert.equal(await page.evaluate(() => typeof Object.hasOwn), "undefined");
     const first = page.getByRole("tab", { name: "First" });
     await first.focus();
     await first.press("ArrowRight");
@@ -172,6 +177,23 @@ test("operates native keyboard controls, announces updates and honors reduced mo
     }), ["0s", "auto"]);
     assert.equal(await page.locator("#unrelated").evaluate((el) => getComputedStyle(el).transitionDuration), "1s");
     assert.equal(await page.locator("#unrelated button").evaluate((el) => getComputedStyle(el).textDecorationLine), "none");
+    await page.evaluate(() => globalThis.openUI.replace(`root = Stack([Button("Show details", @Set($open, true)), dialog,
+      BarChart(["Mon", "Tue"], [Series("Orders", [2, 4])])])
+    $open = false
+    dialog = Modal("Details", $open, [TextContent("Dialog body")])`));
+    const opener = page.getByRole("button", { name: "Show details" });
+    await opener.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Details" });
+    await dialog.waitFor();
+    assert.equal(await dialog.getByRole("button", { name: "Close dialog" }).evaluate((el) => el === document.activeElement), true);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await opener.evaluate((el) => el === document.activeElement), true);
+    const chart = page.getByText("Chart data");
+    await chart.press("Enter");
+    const data = page.getByRole("table");
+    await data.getByRole("row").last().waitFor();
+    assert.deepEqual(await data.getByRole("row").allTextContents(), ["CategoryOrders", "Mon2", "Tue4"]);
     await page.evaluate(() => globalThis.openUI.replace('root = Stack([TextContent("Pending")])', true));
     assert.match(await page.getByRole("status").first().textContent(), /Rendering OpenUI…/);
     await page.evaluate(() => globalThis.openUI.end());

@@ -168,16 +168,16 @@ export const gallery: Builder = (node) => {
     if (opener?.isConnected) opener.focus({ preventScroll: true });
     opener = undefined;
   };
-  close.onclick = dismiss;
-  previous.onclick = () => show(selected - 1);
-  next.onclick = () => show(selected + 1);
-  dialog.onclick = (event) => { if (event.target === dialog) dismiss(); };
+  node.on(close, "click", dismiss);
+  node.on(previous, "click", () => show(selected - 1));
+  node.on(next, "click", () => show(selected + 1));
+  node.on(dialog, "click", (event) => { if (event.target === dialog) dismiss(); });
   node.on(dialog, "cancel", (event) => { event.preventDefault(); dismiss(); });
-  dialog.onkeydown = (event) => {
+  node.on(dialog, "keydown", (event) => {
     if (event.key === "Escape") { event.preventDefault(); dismiss(); }
     if (event.key === "ArrowLeft") { event.preventDefault(); show(selected - 1); }
     if (event.key === "ArrowRight") { event.preventDefault(); show(selected + 1); }
-  };
+  });
   const images = new KeyedList(host, (item: Props, index) => text(item.src) || String(index), () => {
     const el = host.ownerDocument.createElement("figure");
     const button = el.createEl("button", { cls: "openui-gallery-thumbnail", type: "button" });

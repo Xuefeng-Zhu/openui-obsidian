@@ -437,7 +437,9 @@ export default class OpenUIPlugin extends Plugin {
     this.askModal?.close();
     this.replayGallery?.close();
     this.noteStreams.cancel(true);
-    for (const leaf of this.app.workspace.getLeavesOfType(chatViewType)) leaf.detach();
+    for (const leaf of this.app.workspace.getLeavesOfType(chatViewType)) {
+      if (leaf.view instanceof ChatView) leaf.view.unload();
+    }
     for (const modal of this.writeModals) modal.close();
     for (const block of this.blocks.values()) block.unload();
     this.blocks.clear();

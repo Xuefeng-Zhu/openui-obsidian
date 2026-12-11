@@ -59,9 +59,12 @@ export function iconName(props: Props) {
 }
 
 export function setDialogOpen(dialog: HTMLDialogElement, open: boolean) {
+  if (!dialog.isConnected || typeof dialog.showModal !== "function") {
+    attr(dialog, "open", open ? "" : null);
+    return;
+  }
   if (dialog.open === open) return;
-  if (!dialog.isConnected || typeof dialog.showModal !== "function") dialog.open = open;
-  else if (open) dialog.showModal();
+  if (open) dialog.showModal();
   else dialog.close();
 }
 

@@ -187,8 +187,11 @@ context = ContextCardBlock([ContextCardItem("south", "South", "Region details")]
       renderer.replace(`root = Stack([Table([Col("Numbers", ${JSON.stringify(values)})]), BarChart(${series})])`);
       const table = el.querySelector("table")!;
       expect(table.querySelectorAll("tbody tr")).toHaveLength(10);
-      el.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.click();
+      const next = el.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!;
+      next.focus();
+      next.click();
       expect([...table.querySelectorAll("tbody tr")].map((row) => row.textContent)).toEqual(["11", "12"]);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Previous page");
       const details = el.querySelector<HTMLDetailsElement>(".openui-chart-data")!;
       details.open = true;
       details.dispatchEvent(new Event("toggle"));

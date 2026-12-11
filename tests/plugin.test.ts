@@ -516,6 +516,29 @@ next = Button("Continue", @ToAssistant("Refine it", "tracker"))`);
     await vi.waitFor(() => expect(pane.querySelector('[aria-live="polite"]')?.textContent).toContain("Error — HTTP 401"));
     expect(pane.textContent).not.toContain("test-only");
   });
+
+  it("cancels chat and releases its controls on unload while preserving the workspace pane", async () => {
+    const { plugin, app } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only" });
+    const cancel = vi.fn();
+    const response = new ReadableStream<Uint8Array>({ cancel });
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(response));
+    vi.stubGlobal("fetch", request);
+    const view = (await plugin.openChat())!;
+    const leaf = app.workspace.getLeavesOfType("openui-chat")[0];
+    const prompt = view.contentEl.querySelector("textarea")!;
+    enter(prompt, "Generate");
+    view.contentEl.querySelector<HTMLButtonElement>("button")!.click();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+    plugin.unload();
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+    expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(app.workspace.getLeavesOfType("openui-chat")).toEqual([leaf]);
+    expect(leaf.view).toBe(view);
+    expect(view.contentEl.childElementCount).toBe(0);
+    prompt.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    expect(request).toHaveBeenCalledOnce();
+  });
 });
 
 describe("streaming into a Markdown editor", () => {

@@ -20,6 +20,7 @@ jobs:
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:browser
       - run: npm run build
+      - run: node scripts/verify-release.mjs
       - uses: actions/upload-artifact@v6
         with:
           name: main-js
