@@ -1,6 +1,34 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Builder } from "../src/render/dom";
 import { streamInBatches } from "../src/stream";
 import { enter, flush, mountRenderer } from "./render-helper";
+
+const updates = vi.hoisted(() => ({ button: vi.fn(), input: vi.fn(), markdown: vi.fn() }));
+
+function countUpdates(builder: Builder, count: () => void): Builder {
+  return (node) => {
+    const update = builder(node);
+    return (props, scope) => {
+      count();
+      update(props, scope);
+    };
+  };
+}
+
+vi.mock("../src/render/actions", async (original) => {
+  const module = await original<typeof import("../src/render/actions")>();
+  return { ...module, button: countUpdates(module.button, updates.button) };
+});
+
+vi.mock("../src/render/forms", async (original) => {
+  const module = await original<typeof import("../src/render/forms")>();
+  return { ...module, input: countUpdates(module.input, updates.input) };
+});
+
+vi.mock("../src/render/content", async (original) => {
+  const module = await original<typeof import("../src/render/content")>();
+  return { ...module, markdown: countUpdates(module.markdown, updates.markdown) };
+});
 
 let mounted: ReturnType<typeof mountRenderer> | undefined;
 afterEach(() => { mounted?.dispose(); mounted = undefined; });
@@ -106,6 +134,7 @@ describe("Native streaming reconciliation", () => {
 
   it("coalesces 360 token deltas into 12 commits and inserts each streamed node once", async () => {
     const { el, renderer } = mounted = mountRenderer();
+    for (const count of Object.values(updates)) count.mockClear();
     const names = Array.from({ length: 180 }, (_, index) => "item" + index);
     renderer.push("root = Stack([button, input, " + names.join(", ") + "])\n" +
       'button = Button("Continue", @ToAssistant("Continue"))\ninput = Input("draft", "Type here")\n');
@@ -137,6 +166,9 @@ describe("Native streaming reconciliation", () => {
       expect(records.flatMap(({ addedNodes }) => [...addedNodes])).toEqual([...stack.children].slice(controls.length));
       expect(records.flatMap(({ removedNodes }) => [...removedNodes])).toEqual([]);
       expect(records.filter(({ type }) => type === "attributes")).toHaveLength(0);
+      expect(updates.button).toHaveBeenCalledTimes(1);
+      expect(updates.input).toHaveBeenCalledTimes(1);
+      expect(updates.markdown).toHaveBeenCalledTimes(names.length);
       renderer.end();
       expect(stack.querySelector("button")?.disabled).toBe(false);
       expect(vi.getTimerCount()).toBe(0);

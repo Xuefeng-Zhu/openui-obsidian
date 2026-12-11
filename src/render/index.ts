@@ -39,6 +39,8 @@ const builders = {
   TextArea: input, TextCallout: callout, TextContent: markdown, VisualCardBlock: cardBlock, VisualCardItem: cardItem,
 } satisfies Record<DefaultComponent, Builder>;
 
+const streamMemoBuilders = new Set<Builder>([button, followUp, heading, input, markdown, plain, separator]);
+
 function option(node: DomNode): ReturnType<Builder> {
   const label = node.el.createEl("span");
   const details = node.el.createDiv("openui-hint");
@@ -79,7 +81,8 @@ function createNode(host: DomHost, element: ElementNode, library?: Library) {
       for (const [parent, value] of slots) node.slot(parent, value, scope);
     };
   }
-  return new DomNode(host, element, builder, builder === custom);
+  const mode = builder === custom ? "extension" : streamMemoBuilders.has(builder) ? "stream-memo" : "native";
+  return new DomNode(host, element, builder, mode);
 }
 
 export interface RendererOptions extends Omit<ProgramOptions, "draw"> {

@@ -1,6 +1,6 @@
 import { Component, MarkdownRenderer, getIcon, type App } from "obsidian";
 import { isElementNode, type ElementNode, type OpenUIError, type ParsedRule } from "@openuidev/lang-core";
-import type { RendererView } from "@openuidev/lang-core/runtime";
+import { rendersSame, type RendererView } from "@openuidev/lang-core/runtime";
 
 export type Props = Record<string, unknown>;
 export const text = (value: unknown): string =>
@@ -151,17 +151,25 @@ export interface DomHost {
 }
 
 interface SlotEntry { element: ElementNode | string; scope: Scope }
+type RenderMode = "native" | "stream-memo" | "extension";
+interface StreamUpdate {
+  props: Props;
+  state: ReturnType<RendererView["store"]["getSnapshot"]>;
+  queries: ReturnType<RendererView["queryManager"]["getSnapshot"]>;
+  evaluation: RendererView["evaluationContext"];
+}
 
 export class DomNode {
   readonly el: HTMLElement;
   private update?: ReturnType<Builder>;
   private rendered = false;
+  private streamUpdate?: StreamUpdate;
   private readonly slots = new Map<HTMLElement, KeyedList<SlotEntry>>();
   private readonly cleaners: (() => void)[] = [];
   private events?: Component;
 
   constructor(readonly host: DomHost, element: ElementNode, private readonly builder: Builder,
-    private readonly preserveInteractiveState = false) {
+    private readonly mode: RenderMode = "native") {
     this.el = host.document.createElement("div");
     this.el.classList.add("openui-node");
     this.el.dataset.component = element.typeName;
@@ -172,7 +180,18 @@ export class DomNode {
   get mountedElement() { return this.rendered ? this.el : undefined; }
 
   render(element: ElementNode, scope: Scope) {
-    const restoreInteraction = this.rendered && this.preserveInteractiveState
+    // Scoped controls can register with a form or label on every update.
+    const view = this.mode === "stream-memo" && scope === noScope ? this.host.view : undefined;
+    const next = view?.isStreaming ? {
+      props: element.props, state: view.store.getSnapshot(), queries: view.queryManager.getSnapshot(),
+      evaluation: view.evaluationContext,
+    } : undefined;
+    const previous = this.streamUpdate;
+    if (next && previous && previous.state === next.state && previous.queries === next.queries &&
+      previous.evaluation === next.evaluation && rendersSame(previous.props, next.props)) return;
+    this.streamUpdate = undefined;
+
+    const restoreInteraction = this.rendered && this.mode === "extension"
       ? snapshotInteractiveDOM(this.el) : undefined;
     const observer = this.rendered ? new MutationObserver(() => {}) : undefined;
     observer?.observe(this.el, {
@@ -183,6 +202,7 @@ export class DomNode {
       this.update ??= this.builder(this);
       this.update(element.props, scope);
       this.rendered = true;
+      this.streamUpdate = next;
     } catch (error) {
       const changes = observer?.takeRecords();
       observer?.disconnect();
