@@ -339,7 +339,7 @@ export const listItem: Builder = (node) => {
     const image = record(props.image);
     updateImage(node, img, image.src, image.alt);
     const label = text(props.actionLabel) || text(props.title);
-    action.buttonEl.hidden = props.action == null;
+    attr(action.buttonEl, "hidden", props.action == null ? "" : null);
     setText(action.buttonEl, text(props.actionLabel) || "›");
     attr(action.buttonEl, "aria-label", label || "Open item");
     click(text(props.title), scope, props.action);
@@ -411,10 +411,10 @@ export const cardItem: Builder = (node) => {
   };
   return (props, scope) => {
     const selection = scope.cardActions?.get(props);
-    select.buttonEl.hidden = !selection;
+    attr(select.buttonEl, "hidden", selection ? null : "");
     setText(select.buttonEl, selection ? "Select " + selection.label : "");
     activate(selection?.label ?? "", scope, selection?.action);
-    if (!selection) select.setDisabled(true);
+    if (!selection && !select.buttonEl.disabled) select.setDisabled(true);
     card.classList.toggle("openui-card-clickable", !!selection && !node.host.view.isStreaming);
     attr(node.el, "data-item-id", text(props.id) || null);
     attr(card, "data-variant", props.bgColor === "gray" ? "sunk" : "card");

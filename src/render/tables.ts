@@ -59,8 +59,8 @@ export const table: Builder = (node) => {
     }));
     navigation.hidden = pageCount <= 1;
     const focused = node.host.document.activeElement;
-    previous.disabled = page === 0;
-    next.disabled = page >= pageCount - 1;
+    attr(previous, "disabled", page === 0 ? "" : null);
+    attr(next, "disabled", page >= pageCount - 1 ? "" : null);
     setText(status, pageCount > 1 ? (page + 1) + " / " + pageCount : "");
     if (next.disabled && focused === next && !previous.disabled) previous.focus();
     if (previous.disabled && focused === previous && !next.disabled) next.focus();
@@ -96,8 +96,9 @@ export const editableTable: Builder = (node) => {
   function updateActions() {
     const changes = Array.from(drafts.values()).reduce((count, row) => count + row.size, 0);
     setText(status, changes ? changes + (changes === 1 ? " changed cell" : " changed cells") : "");
-    reset.setDisabled(changes === 0);
-    save.setDisabled(changes === 0 || node.host.view.isStreaming);
+    if (reset.buttonEl.disabled !== (changes === 0)) reset.setDisabled(changes === 0);
+    const disabled = changes === 0 || node.host.view.isStreaming;
+    if (save.buttonEl.disabled !== disabled) save.setDisabled(disabled);
   }
 
   const rows = new KeyedList(body, (row: TableRow) => row.id, () => {

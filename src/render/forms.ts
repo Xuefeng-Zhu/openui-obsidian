@@ -113,7 +113,7 @@ class Field implements FieldValidation {
     const target = this.group ? this.container : controls[0];
     if (!target) return;
     if (!this.group) {
-      target.id = this.id;
+      attr(target, "id", this.id);
       if (this.label) this.label.controlId = this.id;
     }
     attr(target, "aria-labelledby", this.label?.id ?? null);
@@ -136,7 +136,7 @@ class Field implements FieldValidation {
 
   showError(error: string | undefined) {
     this.currentError = error;
-    this.errorEl.hidden = !error;
+    attr(this.errorEl, "hidden", error ? null : "");
     setText(this.errorText, error);
     this.syncAria();
   }
@@ -161,11 +161,12 @@ export const input: Builder = (node) => {
   node.on(el, "blur", field.blur);
   return (props, scope) => {
     const value = field.configure(props, scope);
-    component.setPlaceholder(text(props.placeholder));
+    const placeholder = text(props.placeholder);
+    if (el.placeholder !== placeholder) component.setPlaceholder(placeholder);
     if (el instanceof HTMLInputElement) {
       const type = enumValue(props.type, ["text", "email", "password", "number", "url"], "text");
       if (el.type !== type) el.type = type;
-    } else el.rows = Math.max(1, Math.min(100, number(props.rows, 3)));
+    } else attr(el, "rows", String(Math.max(1, Math.min(100, number(props.rows, 3)))));
     setInputValue(el, value);
     field.connect([el]);
   };
@@ -191,7 +192,7 @@ export const select: Builder = (node) => {
     const value = field.configure(props, scope);
     const choices: [string, string][] = elements(props.items).map(({ props }) => [text(props.value), text(props.label)]);
     if (value == null || text(props.placeholder)) choices.unshift(["", text(props.placeholder) || "Select…"]);
-    component.selectEl.dataset.size = text(props.size);
+    attr(component.selectEl, "data-size", text(props.size));
     selectOptions(component.selectEl, choices);
     setInputValue(component.selectEl, value);
     field.connect([component.selectEl]);
@@ -220,7 +221,7 @@ export const datePicker: Builder = (node) => {
   return (props, scope) => {
     const value = field.configure(props, scope);
     range = props.mode === "range";
-    to.inputEl.hidden = !range;
+    attr(to.inputEl, "hidden", range ? null : "");
     setInputValue(from.inputEl, dateValue(range ? record(value).from : value));
     setInputValue(to.inputEl, dateValue(record(value).to));
     attr(to.inputEl, "min", range && from.getValue() ? from.getValue() : null);
@@ -250,7 +251,9 @@ export const slider: Builder = (node) => {
       el,
       update(item: { index: number; value: number }) {
         index = item.index;
-        control.setLimits(min, max, step > 0 ? step : "any");
+        attr(control.sliderEl, "min", String(min));
+        attr(control.sliderEl, "max", String(max));
+        attr(control.sliderEl, "step", step > 0 ? String(step) : "any");
         if (control.getValue() !== item.value) control.setValue(item.value);
         setText(valueEl, control.getValue());
         controls.push(control.sliderEl);
@@ -319,8 +322,8 @@ export const choiceGroup: Builder = (node) => {
           description.hidden = !text(item.description);
           attr(control, "data-description", description.hidden ? null : description.id);
           const checked = radio ? current === key : aggregate[key] === true;
-          if (input) input.checked = checked;
-          else toggle?.setValue(checked);
+          if (input && input.checked !== checked) input.checked = checked;
+          if (toggle && toggle.getValue() !== checked) toggle.setValue(checked);
           if (switches) attr(control, "role", "switch");
           controls.push(control);
         },
@@ -368,7 +371,7 @@ export const selectableCards: Builder = (node) => {
         parentScope = scope;
         choice = text(item.value);
         const pressed = selection.includes(choice);
-        component.setDisabled(item.disabled === true);
+        if (component.buttonEl.disabled !== (item.disabled === true)) component.setDisabled(item.disabled === true);
         attr(component.buttonEl, "aria-pressed", String(pressed));
         component.buttonEl.classList.toggle("mod-cta", pressed);
         setText(title, item.title ?? item.label);

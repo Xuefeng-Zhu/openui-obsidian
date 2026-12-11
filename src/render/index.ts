@@ -137,13 +137,14 @@ export class OpenUIRenderer {
           (error.statementId ? " " + error.statementId : "") + " failed. " + error.message;
         setText(label, message);
         attr(retry.buttonEl, "aria-label", "Retry " + error.source + (error.statementId ? " " + error.statementId : ""));
-        retry.buttonEl.hidden = error.code === "query-cycle";
+        attr(retry.buttonEl, "hidden", error.code === "query-cycle" ? "" : null);
         const view = this.frame?.view;
         const id = error.statementId;
         const pending = id && (error.source === "mutation"
           ? view?.queryManager.getMutationResult(id)?.status === "loading"
           : view?.queryManager.isLoading(id));
-        retry.setDisabled(!!view?.isStreaming || !!pending);
+        const disabled = !!view?.isStreaming || !!pending;
+        if (retry.buttonEl.disabled !== disabled) retry.setDisabled(disabled);
       } };
     });
 

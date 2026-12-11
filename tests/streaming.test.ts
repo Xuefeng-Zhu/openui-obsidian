@@ -107,8 +107,10 @@ describe("Native streaming reconciliation", () => {
   it("coalesces 360 token deltas into 12 commits and inserts each streamed node once", async () => {
     const { el, renderer } = mounted = mountRenderer();
     const names = Array.from({ length: 180 }, (_, index) => "item" + index);
-    renderer.push("root = Stack([" + names.join(", ") + "])\n");
+    renderer.push("root = Stack([button, input, " + names.join(", ") + "])\n" +
+      'button = Button("Continue", @ToAssistant("Continue"))\ninput = Input("draft", "Type here")\n');
     const stack = el.querySelector(".openui-stack")!;
+    const controls = [...stack.children];
     const observer = new MutationObserver(() => {});
     observer.observe(stack, { childList: true, attributes: true, subtree: true });
     const controller = new AbortController();
@@ -127,14 +129,16 @@ describe("Native streaming reconciliation", () => {
         renderer.push(chunk);
         records.push(...observer.takeRecords());
       });
-      renderer.end();
       records.push(...observer.takeRecords());
       expect(commits).toBe(12);
       expect(el.querySelector(".openui-stack")).toBe(stack);
-      expect(stack.children).toHaveLength(names.length);
-      expect(records.flatMap(({ addedNodes }) => [...addedNodes])).toEqual([...stack.children]);
+      expect(stack.children).toHaveLength(names.length + controls.length);
+      expect([...stack.children].slice(0, controls.length)).toEqual(controls);
+      expect(records.flatMap(({ addedNodes }) => [...addedNodes])).toEqual([...stack.children].slice(controls.length));
       expect(records.flatMap(({ removedNodes }) => [...removedNodes])).toEqual([]);
       expect(records.filter(({ type }) => type === "attributes")).toHaveLength(0);
+      renderer.end();
+      expect(stack.querySelector("button")?.disabled).toBe(false);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       observer.disconnect();

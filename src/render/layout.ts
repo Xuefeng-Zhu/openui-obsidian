@@ -71,8 +71,8 @@ export const tabs: Builder = (node) => {
       el: wrapper,
       update(entry) {
         key = entry.key;
-        button.id = entry.id + "-tab";
-        button.tabIndex = active === key ? 0 : -1;
+        attr(button, "id", entry.id + "-tab");
+        attr(button, "tabindex", active === key ? "0" : "-1");
         attr(button, "aria-selected", String(active === key));
         attr(button, "aria-controls", entry.id);
         setText(button, entry.item.props.trigger ?? entry.item.props.label);
@@ -227,8 +227,8 @@ export function carousel(node: DomNode, host = node.el) {
   const sync = () => {
     slides.update(entries);
     navigation.hidden = entries.length <= 1;
-    prev.disabled = active === 0;
-    next.disabled = active >= entries.length - 1;
+    attr(prev, "disabled", active === 0 ? "" : null);
+    attr(next, "disabled", active >= entries.length - 1 ? "" : null);
     setText(status, entries.length ? (active + 1) + " / " + entries.length : "");
   };
   node.on(prev, "click", () => { if (active > 0) active--; sync(); });

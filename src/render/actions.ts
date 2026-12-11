@@ -23,7 +23,7 @@ export function onAction(node: DomNode, button: ButtonComponent) {
   let activate = () => {};
   node.on(button.buttonEl, "click", () => activate());
   return (label: string, scope: Scope, action?: unknown, primary = false) => {
-    button.setDisabled(node.host.view.isStreaming);
+    if (button.buttonEl.disabled !== node.host.view.isStreaming) button.setDisabled(node.host.view.isStreaming);
     activate = () => {
       const plan = actionPlan(action);
       // A plain list of actions is data. It must never be executed as a plan.
@@ -46,15 +46,15 @@ export const button: Builder = (node) => {
     const label = text(iconOnly ? props.name : props.label);
     const variant = enumValue(props.variant, ["primary", "secondary", "tertiary"], iconOnly ? "secondary" : "primary");
     const el = component.buttonEl;
-    el.dataset.variant = variant;
+    attr(el, "data-variant", variant);
     el.classList.toggle("mod-cta", variant === "primary");
     el.classList.toggle("mod-warning", props.type === "destructive");
-    el.dataset.size = text(props.size) || "medium";
+    attr(el, "data-size", text(props.size) || "medium");
     if (iconOnly) {
       const icon = isElementNode(props.icon) ? iconName(props.icon.props) : "";
       attr(el, "aria-label", label || "Action");
       attr(el, "title", label || null);
-      el.dataset.shape = enumValue(props.shape, ["square", "circle"], "square");
+      attr(el, "data-shape", enumValue(props.shape, ["square", "circle"], "square"));
       if (icon !== lastIcon) {
         el.empty();
         if (icon) setIcon(el, icon);
