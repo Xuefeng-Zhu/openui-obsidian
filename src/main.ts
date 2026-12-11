@@ -21,7 +21,7 @@ import { loadSettings, OpenUISettingTab, type OpenUISettings } from "./settings"
 
 export type { OpenUIApi } from "./core/extensions";
 
-type BlockLocation = { path: string; key: string; docId: string; line?: number; legacyKey?: string };
+type BlockLocation = { path: string; key: string; docId: string; line?: number; legacyKeys?: readonly string[] };
 
 class OpenUIBlock extends Component {
   private readonly element: HTMLElement;
@@ -44,9 +44,9 @@ class OpenUIBlock extends Component {
   }
 
   onload() {
-    const { key, path, legacyKey } = this.location;
+    const { key, path, legacyKeys } = this.location;
     // Capture the stored state once. In-progress changes already live in this runtime.
-    const initial = this.plugin.settings.persistState ? this.state.get(path, key, legacyKey) : undefined;
+    const initial = this.plugin.settings.persistState ? this.state.get(path, key, legacyKeys) : undefined;
     this.registerDomEvent(this.element, "focusin", (event) => {
       if (event.target instanceof HTMLElement) this.focused = event.target;
     });
@@ -474,14 +474,20 @@ export default class OpenUIPlugin extends Plugin {
   private processBlock(source: string, el: HTMLElement, context: MarkdownPostProcessorContext, replayBlock = false) {
     const location = this.locationOf(source, el, context, replayBlock);
     const current = this.blocks.get(el);
-    const matches = (block: OpenUIBlock | undefined): block is OpenUIBlock => !!block &&
-      block.location.path === location.path && block.location.docId === location.docId && block.isReplay === replayBlock;
+    const hasId = location.key.startsWith("id:");
+    const matches = (block: OpenUIBlock | undefined): block is OpenUIBlock => {
+      if (!block || block.location.path !== location.path || block.location.docId !== location.docId ||
+        block.isReplay !== replayBlock) return false;
+      // Only a successfully indexed fence can supersede a previously known marker.
+      const hadId = block.location.key.startsWith("id:");
+      return hasId || (hadId && location.legacyKeys) ? block.location.key === location.key : true;
+    };
     let block = matches(current) ? current : undefined;
     if (!block) {
       current?.unload();
       const detached = Array.from(this.blocks).find(([host, candidate]) => !host.isConnected &&
-        host.ownerDocument === el.ownerDocument && matches(candidate) && location.line !== undefined &&
-        candidate.location.line === location.line);
+        host.ownerDocument === el.ownerDocument && matches(candidate) &&
+        (hasId || (location.line !== undefined && candidate.location.line === location.line)));
       if (detached) {
         this.blocks.delete(detached[0]);
         block = detached[1];
@@ -513,11 +519,10 @@ export default class OpenUIPlugin extends Plugin {
       const { lineStart: line, text: note } = section;
       if (this.stateIndex?.note !== note) this.stateIndex = { note, keys: indexBlockStateKeys(note) };
       const fence = this.stateIndex.keys.get(line);
-      const legacyKey = "line:" + line;
       if (fence && fence.replay === replay && fence.source === source.replace(/\r\n/g, "\n").trim()) {
-        return { path, docId, line, key: fence.key, legacyKey };
+        return { path, docId, line, key: fence.key, legacyKeys: fence.legacyKeys };
       }
-      return { path, docId, line, key: legacyKey };
+      return { path, docId, line, key: "line:" + line };
     }
 
     const hash = sourceHash(source);

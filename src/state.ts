@@ -26,17 +26,18 @@ export class BlockStateStore {
     }
   }
 
-  get(path: string, key: string, legacyKey?: string) {
+  get(path: string, key: string, legacyKeys: readonly string[] = []) {
     const blocks = this.entries.get(path);
     const latest = blocks?.get(key);
-    if (latest || !blocks || legacyKey === undefined) return latest;
-    const legacy = blocks.get(legacyKey);
-    if (legacy) {
+    if (latest || !blocks) return latest;
+    for (const legacyKey of legacyKeys) {
+      const legacy = blocks.get(legacyKey);
+      if (!legacy) continue;
       blocks.delete(legacyKey);
       blocks.set(key, legacy);
       this.write(this.snapshot());
+      return legacy;
     }
-    return legacy;
   }
 
   set(path: string, key: string, state: BlockState) {
@@ -72,18 +73,31 @@ export class BlockStateStore {
 }
 
 export function indexBlockStateKeys(note: string) {
+  const doc = Text.of(note.split(/\r?\n/));
   const counts = new Map<string, number>();
-  const keys = new Map<number, { key: string; source: string; replay: boolean }>();
-  for (const fence of markdownFences(Text.of(note.split(/\r?\n/)))) {
+  const idCounts = new Map<string, number>();
+  const candidates = new Map<number, { hashKey: string; source: string; replay: boolean; id?: string }>();
+  for (const fence of markdownFences(doc)) {
     const replay = fence.tag === replayFenceTag;
     if (!replay && !openUIFenceTags.some((tag) => tag === fence.tag)) continue;
     const source = fence.source.trim();
     const prefix = (replay ? "replay:" : "fence:") + sourceHash(source);
     const occurrence = counts.get(prefix) ?? 0;
     counts.set(prefix, occurrence + 1);
-    keys.set(fence.line, { key: prefix + ":" + occurrence, source, replay });
+    const markerLine = doc.lineAt(fence.to).number + 1;
+    const id = markerLine <= doc.lines
+      ? /^ {0,3}%%[ \t]+openui-id:[ \t]+([a-zA-Z0-9_-]+)[ \t]+%%[ \t]*$/.exec(doc.line(markerLine).text)?.[1]
+      : undefined;
+    if (id) idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
+    candidates.set(fence.line, { hashKey: prefix + ":" + occurrence, source, replay, id });
   }
-  return keys;
+  return new Map(Array.from(candidates, ([line, { hashKey, source, replay, id }]) => {
+    const lineKey = "line:" + line;
+    const identity = id && idCounts.get(id) === 1
+      ? { key: "id:" + id, legacyKeys: [hashKey, lineKey] }
+      : { key: hashKey, legacyKeys: [lineKey] };
+    return [line, { ...identity, source, replay }];
+  }));
 }
 
 export function sourceHash(source: string) {

@@ -200,6 +200,68 @@ describe("Obsidian code blocks", () => {
     expect(await reloaded.mock.loadData()).not.toHaveProperty(["files", oldPath]);
   });
 
+  it.each(["hash", "line"])("migrates %s state to a marker and restores the counter after a label edit", async (legacy) => {
+    const { app, plugin, mock, process } = await loadPlugin();
+    const source = `root = Stack([readout, Button("Add", Action([@Set($count, $count + 1)]))])
+$count = 0
+readout = TextContent("Count: " + $count)`;
+    const fence = (body: string) => "```openui\n" + body + "\n```";
+    const marker = "\n%% openui-id: counter %%";
+    const file = await app.vault.create("Counter.md", fence(source));
+    const el = container();
+    if (legacy === "line") {
+      await mock.saveData({ version: 1, files: { [file.path]: { "line:0": { $count: 1 } } } });
+    } else {
+      process(source, el, context(file.path, 0, "unmarked", fence(source)));
+      el.querySelector("button")?.click();
+      await flush();
+      expect(el.querySelector('[data-statement="readout"]')?.textContent).toBe("Count: 1");
+    }
+    plugin.unload();
+
+    const marked = await loadPlugin(app);
+    await app.vault.modify(file, fence(source) + marker);
+    marked.process(source, el, context(file.path, 0, "marked", await app.vault.read(file)));
+    expect(el.querySelector('[data-statement="readout"]')?.textContent).toBe("Count: 1");
+    await flush();
+    expect(await marked.mock.loadData()).toEqual({
+      version: 1, files: { [file.path]: { "id:counter": { $count: 1 } } },
+    });
+    marked.plugin.unload();
+
+    const edited = source.replace("Count:", "Current count:");
+    await app.vault.modify(file, fence(edited) + marker);
+    const reopened = await loadPlugin(app);
+    reopened.process(edited, el, context(file.path, 0, "reopened", await app.vault.read(file)));
+    expect(el.querySelector('[data-statement="readout"]')?.textContent).toBe("Current count: 1");
+  });
+
+  it.each([true, false])("keeps identical fences independent with unique or duplicate markers (unique %s)", async (unique) => {
+    const { app, plugin, process } = await loadPlugin();
+    const fence = (id: string) => "```openui\n" + program + "\n```\n%% openui-id: " + id + " %%";
+    const a = fence("first");
+    const b = fence(unique ? "second" : "first");
+    const secondLine = a.split("\n").length + 1;
+    const before = a + "\n\n" + b;
+    const file = await app.vault.create("Twins.md", before);
+    const first = container();
+    const second = container();
+    process(program, first, context(file.path, 0, "original", before));
+    process(program, second, context(file.path, secondLine, "original", before));
+    enter(first.querySelector("input")!, "First");
+    enter(second.querySelector("input")!, "Second");
+    await flush();
+    plugin.unload();
+
+    const after = b + "\n\n" + a;
+    await app.vault.modify(file, after);
+    const reopened = await loadPlugin(app);
+    reopened.process(program, first, context(file.path, 0, "reopened", after));
+    reopened.process(program, second, context(file.path, secondLine, "reopened", after));
+    expect(first.querySelector("input")?.value).toBe(unique ? "Second" : "First");
+    expect(second.querySelector("input")?.value).toBe(unique ? "First" : "Second");
+  });
+
   it("uses independent fallback identities for identical blocks and releases removed render children", async () => {
     const { process } = await loadPlugin();
     const ctx = context("Preview.md", null);
