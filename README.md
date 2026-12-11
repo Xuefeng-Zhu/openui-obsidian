@@ -15,7 +15,9 @@ npm ci
 npm run build
 ```
 
-Copy `main.js`, `manifest.json`, and `styles.css` into `<vault>/.obsidian/plugins/openui/`. Reload Obsidian and enable **OpenUI** in **Settings → Community plugins**.
+Create `<vault>/.obsidian/plugins/openui/` and copy `main.js`, `manifest.json`, and `styles.css` into it. Reload Obsidian.
+
+Open **Settings → Community plugins**, choose **Turn on community plugins**, and accept the trust prompt if Obsidian displays it. Enable **OpenUI** in the installed plugins list.
 
 ## Quickstart
 
@@ -166,11 +168,18 @@ hello = Button("Show greeting", @ShowGreeting(greeting.message))
 ```sh
 npm run typecheck
 npm test
-npx playwright install --only-shell chromium
-npm run test:browser
 npm run build
 node scripts/verify-release.mjs
 ```
+
+On Linux, install Chromium and its system dependencies before running the browser checks.
+
+```sh
+npx playwright install --with-deps chromium
+npm run test:browser
+```
+
+On macOS and Windows, run `npx playwright install chromium` before `npm run test:browser`.
 
 Run `npm run smoke:live` to check streaming and batch parser parity against Nebius. It reads `NEBIUS_API_KEY` from the environment and skips when it is absent. Set `NEBIUS_MODEL` to override the default model. If the environment routes HTTPS through a proxy, run `NODE_USE_ENV_PROXY=1 npm run smoke:live`.
 
