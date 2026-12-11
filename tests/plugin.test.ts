@@ -1,3 +1,4 @@
+import { z } from "zod/v4";
 import { isolateHistory } from "@codemirror/commands";
 import type { App as ObsidianApp } from "obsidian";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -44,6 +45,48 @@ function container() {
 }
 
 describe("Obsidian code blocks", () => {
+  it.each([false, true])("contains native component failures and recovers (streaming %s)", async (streaming) => {
+    const { plugin } = await loadPlugin();
+    plugin.api.registerComponent("FlakyWidget", {
+      description: "A label that can fail to render.",
+      props: z.object({ label: z.string() }),
+      render({ el }, { label }) {
+        const child = el.querySelector("strong") ?? el.createEl("strong");
+        child.setText(label);
+        if (label === "broken") throw new Error("Widget rejected the label");
+      },
+    });
+    const el = container();
+    const owner = new Component();
+    owner.load();
+    disposables.push(() => owner.unload());
+    const renderer = plugin.createRenderer(el, owner as never, "Errors.md");
+    const render = (label: string) => renderer.replace(
+      `root = Stack([TextContent("Before"), widget, TextContent("After")])\nwidget = FlakyWidget("${label}")`,
+      streaming,
+    );
+    const diagnostic = el.querySelector("details")!;
+    const content = el.querySelector(".openui-content")!;
+    render("broken");
+    expect(content.textContent).toBe("BeforeAfter");
+    expect(content.querySelector('[data-statement="widget"]')).toBeNull();
+    expect(diagnostic.textContent).toContain("render-error");
+    expect(diagnostic.textContent).toContain("Widget rejected the label");
+    render("Working");
+    const label = content.querySelector("strong");
+    expect(label?.textContent).toBe("Working");
+    expect(diagnostic.hidden).toBe(true);
+    render("broken");
+    expect(content.querySelector("strong")).toBe(label);
+    expect(content.textContent).toBe("BeforeWorkingAfter");
+    expect(diagnostic.textContent).toContain("render-error");
+    render("Recovered");
+    if (streaming) renderer.end();
+    expect(content.querySelector("strong")).toBe(label);
+    expect(content.textContent).toBe("BeforeRecoveredAfter");
+    expect(diagnostic.hidden).toBe(true);
+  });
+
   it("persists state per note and section across a plugin reload and resets only the active note", async () => {
     const first = await loadPlugin();
     const path = "Reports/One.md";

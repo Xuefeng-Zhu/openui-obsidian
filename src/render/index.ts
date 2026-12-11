@@ -53,9 +53,13 @@ function createNode(host: DomHost, element: ElementNode, library?: Library) {
   function custom(node: DomNode): ReturnType<Builder> {
     const extension = (library as OpenUILibrary | undefined)?.components[name]?.component;
     if (!extension) return option(node);
-    return (props, scope) => extension({
-      el: node.el, app: host.app, sourcePath: host.sourcePath, streaming: host.view.isStreaming,
-    }, props, (parent, value = props.children) => node.slot(parent, value, scope));
+    return (props, scope) => {
+      const slots = new Map<HTMLElement, unknown>();
+      extension({
+        el: node.el, app: host.app, sourcePath: host.sourcePath, streaming: host.view.isStreaming,
+      }, props, (parent, value = props.children) => { slots.set(parent, value); });
+      for (const [parent, value] of slots) node.slot(parent, value, scope);
+    };
   }
   return new DomNode(host, element, builder);
 }
@@ -81,6 +85,9 @@ export class OpenUIRenderer {
   private readonly session: ProgramSession;
   private frame?: ProgramFrame;
   private externalStatus = "";
+  private programErrors: OpenUIError[] = [];
+  private renderErrors: OpenUIError[] = [];
+  private diagnosticsKey = "";
 
   constructor(container: HTMLElement, private readonly options: RendererOptions) {
     this.mount = container.createDiv("openui-block");
@@ -147,20 +154,20 @@ export class OpenUIRenderer {
       sourcePath: options.sourcePath,
       document: container.ownerDocument,
       get view(): RendererView { return renderer.frame!.view; },
+      report: (error) => this.renderErrors.push(error),
       create: (element) => createNode(this.host, element, this.options.library),
     };
     this.root = new KeyedList(this.content, (element) =>
       JSON.stringify([element.typeName, element.componentId ?? element.statementId ?? "root"]), (element) => {
       const node = this.host.create(element);
-      return { el: node.el, update: (element) => node.render(element, noScope), dispose: () => node.dispose() };
+      return { get el() { return node.mountedElement; }, update: (element) => node.render(element, noScope), dispose: () => node.dispose() };
     });
     this.session = new ProgramSession({
       ...options,
       callbacks: () => ({
         ...options.callbacks?.(),
         onError: (errors) => {
-          this.showDiagnostics(errors);
-          options.callbacks?.().onError?.(errors);
+          this.programErrors = errors;
         },
       }),
       draw: (frame) => this.draw(frame),
@@ -192,12 +199,17 @@ export class OpenUIRenderer {
     this.mount.remove();
   }
 
-  private showDiagnostics(errors: OpenUIError[]) {
+  private showDiagnostics() {
+    const errors = [...this.programErrors, ...this.renderErrors];
+    const key = JSON.stringify(errors);
+    if (this.diagnosticsKey === key) return;
+    this.diagnosticsKey = key;
     this.diagnostic.hidden = errors.length === 0;
     if (this.diagnostic.hidden) this.diagnostic.open = false;
     setText(this.summary, this.diagnostic.hidden ? "" :
       errors.length + (errors.length === 1 ? " OpenUI diagnostic" : " OpenUI diagnostics"));
     this.diagnosticItems.update(errors);
+    this.options.callbacks?.().onError?.(errors);
   }
 
   private updateStatus() {
@@ -213,7 +225,9 @@ export class OpenUIRenderer {
       ? [focus.selectionStart, focus.selectionEnd, focus.selectionDirection] as const : undefined;
     this.frame = frame;
     const { tree, view } = frame;
+    this.renderErrors = [];
     this.root.update(tree.root ? [tree.root] : []);
+    this.showDiagnostics();
     const { __openui_errors: errors, __openui_refetching: refetching } = view.queryManager.getSnapshot();
     this.failureItems.update(errors.filter(({ source }) => source === "query" || source === "mutation"));
     attr(this.failures, "hidden", this.failures.childElementCount ? null : "");

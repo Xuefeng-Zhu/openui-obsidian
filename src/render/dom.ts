@@ -1,5 +1,5 @@
 import { Component, MarkdownRenderer, getIcon, type App } from "obsidian";
-import { isElementNode, type ElementNode, type ParsedRule } from "@openuidev/lang-core";
+import { isElementNode, type ElementNode, type OpenUIError, type ParsedRule } from "@openuidev/lang-core";
 import type { RendererView } from "@openuidev/lang-core/runtime";
 
 export type Props = Record<string, unknown>;
@@ -93,7 +93,7 @@ export interface Scope {
 export const noScope: Scope = {};
 
 export interface Item<T> {
-  el: HTMLElement;
+  el: HTMLElement | undefined;
   update(value: T): void;
   dispose?(): void;
 }
@@ -123,11 +123,12 @@ export class KeyedList<T> {
     for (const [id, item] of this.entries) {
       if (entries.has(id)) continue;
       item.dispose?.();
-      item.el.remove();
+      item.el?.remove();
     }
 
     let cursor = this.host.firstElementChild;
     for (const { el } of entries.values()) {
+      if (!el) continue;
       if (cursor === el) cursor = cursor.nextElementSibling;
       else this.host.insertBefore(el, cursor);
     }
@@ -146,27 +147,56 @@ export interface DomHost {
   document: Document;
   view: RendererView;
   create(element: ElementNode): DomNode;
+  report(error: OpenUIError): void;
 }
 
 interface SlotEntry { element: ElementNode | string; scope: Scope }
 
 export class DomNode {
   readonly el: HTMLElement;
-  private readonly update: ReturnType<Builder>;
+  private update?: ReturnType<Builder>;
+  private rendered = false;
   private readonly slots = new Map<HTMLElement, KeyedList<SlotEntry>>();
   private readonly cleaners: (() => void)[] = [];
   private events?: Component;
 
-  constructor(readonly host: DomHost, element: ElementNode, builder: Builder) {
+  constructor(readonly host: DomHost, element: ElementNode, private readonly builder: Builder) {
     this.el = host.document.createElement("div");
     this.el.classList.add("openui-node");
     this.el.dataset.component = element.typeName;
     if (element.statementId) this.el.dataset.statement = element.statementId;
     if (element.componentId) this.el.dataset.componentId = element.componentId;
-    this.update = builder(this);
   }
 
-  render(element: ElementNode, scope: Scope) { this.update(element.props, scope); }
+  get mountedElement() { return this.rendered ? this.el : undefined; }
+
+  render(element: ElementNode, scope: Scope) {
+    const observer = this.rendered ? new MutationObserver(() => {}) : undefined;
+    observer?.observe(this.el, {
+      subtree: true, childList: true, attributes: true, attributeOldValue: true,
+      characterData: true, characterDataOldValue: true,
+    });
+    try {
+      this.update ??= this.builder(this);
+      this.update(element.props, scope);
+      this.rendered = true;
+    } catch (error) {
+      const changes = observer?.takeRecords();
+      observer?.disconnect();
+      if (changes) restoreDOM(changes);
+      else {
+        this.dispose();
+        this.el.replaceChildren();
+        this.update = undefined;
+      }
+      this.host.report({
+        source: "runtime", code: "render-error", component: element.typeName, statementId: element.statementId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      observer?.disconnect();
+    }
+  }
   cleanup(callback: () => void) { this.cleaners.push(callback); }
 
   on<K extends keyof HTMLElementEventMap>(
@@ -194,7 +224,7 @@ export class DomNode {
           }
           const child = this.host.create(element);
           return {
-            el: child.el,
+            get el() { return child.mountedElement; },
             update: ({ element, scope }) => child.render(element as ElementNode, scope),
             dispose: () => child.dispose(),
           };
@@ -245,7 +275,22 @@ export class DomNode {
     for (const slot of this.slots.values()) slot.dispose();
     this.slots.clear();
     if (this.events) this.host.owner.removeChild(this.events);
+    this.events = undefined;
     for (const cleanup of this.cleaners.splice(0)) cleanup();
+  }
+}
+
+function restoreDOM(changes: MutationRecord[]) {
+  for (const change of changes.reverse()) {
+    const { target, attributeName, oldValue } = change;
+    if (change.type === "attributes" && attributeName) {
+      attr(target as Element, attributeName, oldValue);
+    } else if (change.type === "characterData") {
+      target.nodeValue = oldValue;
+    } else if (change.type === "childList") {
+      for (const child of change.addedNodes) if (child.parentNode === target) target.removeChild(child);
+      for (const child of change.removedNodes) target.insertBefore(child, change.nextSibling);
+    }
   }
 }
 
