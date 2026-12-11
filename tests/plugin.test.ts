@@ -260,6 +260,40 @@ bad = Query($tool, {path: "Unexpected.md", content: "oops"}, {path: ""})`, el, c
     expect(app.vault.getFileByPath("Unexpected.md")).toBeNull();
   });
 
+  it("refreshes queries on direct vault writes and coalesces vault and metadata events", async () => {
+    const app = new App();
+    const file = await app.vault.create("Demo.md", "Initial");
+    const { process } = await loadPlugin(app);
+    const read = vi.spyOn(app.vault, "cachedRead");
+    const el = container();
+    process(`root = Stack([TextContent(source.content), TextContent(meta.status)])
+source = Query("read_note", {path: "Demo.md"}, {content: ""})
+meta = Query("get_frontmatter", {path: "Demo.md"}, {})`, el, context("Demo.md", 0));
+    await vi.waitFor(() => expect(el.textContent).toContain("Initial"));
+    expect(read).toHaveBeenCalledOnce();
+
+    vi.useFakeTimers();
+    try {
+      await app.vault.modify(file, "Edited without a metadata event");
+      await vi.advanceTimersByTimeAsync(150);
+      expect(el.textContent).toContain("Edited without a metadata event");
+      expect(read).toHaveBeenCalledTimes(2);
+
+      await app.vault.modify(file, "Latest text");
+      await vi.advanceTimersByTimeAsync(100);
+      app.metadataCache.setFileCache(file, { frontmatter: { status: "Indexed status" } });
+      app.metadataCache.trigger("resolved");
+      await vi.advanceTimersByTimeAsync(149);
+      expect(read).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(el.textContent).toContain("Latest text");
+      expect(el.textContent).toContain("Indexed status");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("requires confirmation, reports cancellation, and refreshes queries on metadata changes", async () => {
     const { process, app } = await loadPlugin();
     const file = await app.vault.create("Demo.md", "Initial");

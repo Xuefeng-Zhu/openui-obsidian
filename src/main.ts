@@ -322,6 +322,7 @@ export default class OpenUIPlugin extends Plugin {
     this.registerEvent(this.app.metadataCache.on("changed", this.refreshVaultQueries));
     this.registerEvent(this.app.metadataCache.on("resolved", this.refreshVaultQueries));
     this.registerEvent(this.app.vault.on("create", this.refreshVaultQueries));
+    this.registerEvent(this.app.vault.on("modify", this.refreshVaultQueries));
     this.registerEvent(this.app.vault.on("rename", this.refreshVaultQueries));
     this.registerEvent(this.app.vault.on("delete", this.refreshVaultQueries));
     this.registerMarkdownCodeBlockProcessor("openui", (source, el, context) => this.processBlock(source, el, context));
