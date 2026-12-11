@@ -19,6 +19,10 @@ Create `<vault>/.obsidian/plugins/openui/` and copy `main.js`, `manifest.json`, 
 
 Open **Settings → Community plugins**, choose **Turn on community plugins**, and accept the trust prompt if Obsidian displays it. Enable **OpenUI** in the installed plugins list.
 
+## Examples
+
+The [`examples/`](examples) folder holds four complete blocks: a task dashboard, a reading list, a project tracker with a validated form, and a tag explorer. Paste one inside an `openui` code fence in any note.
+
 ## Quickstart
 
 Paste this fenced block into a note and open Reading view or Live Preview.
@@ -185,8 +189,12 @@ On macOS and Windows, run `npx playwright install chromium` before `npm run test
 
 Run `npm run smoke:live` to check streaming and batch parser parity against Nebius. It reads `NEBIUS_API_KEY` from the environment and skips when it is absent. Set `NEBIUS_MODEL` to override the default model. If the environment routes HTTPS through a proxy, run `NODE_USE_ENV_PROXY=1 npm run smoke:live`.
 
-For desktop testing on a VM with an authenticated HTTPS proxy, run `NODE_USE_ENV_PROXY=1 node scripts/dev-relay.mjs` with `NEBIUS_API_KEY` in the relay process environment. Set OpenUI's base URL to `http://127.0.0.1:8787/v1` and leave the vault's API key field blank. The [desktop capture instructions](NOTES.md#reproduce-the-desktop-capture) cover the sample vault, screenshots and narrated demo.
+For desktop testing on a VM with an authenticated HTTPS proxy, run `NODE_USE_ENV_PROXY=1 node scripts/dev-relay.mjs` with `NEBIUS_API_KEY` in the relay process environment. Set OpenUI's base URL to `http://127.0.0.1:8787/v1` and leave the vault's API key field blank. `scripts/seed-demo-vault.mjs` creates the sample vault and `scripts/capture-demo.mjs` drives the desktop captures over the Chrome DevTools Protocol.
 
 CI runs the DOM and Chromium suites and uploads `main.js`. The release workflow checks version tags and creates a draft with `main.js`, `manifest.json`, and `styles.css`.
 
-See the [Phase 3 verification results](NOTES.md) and the [renderer gap review](GAP_REVIEW.md).
+See the [renderer gap review](GAP_REVIEW.md) for spec coverage evidence.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Third-party material keeps its upstream license; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
