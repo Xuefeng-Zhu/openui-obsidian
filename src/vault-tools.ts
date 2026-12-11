@@ -38,10 +38,17 @@ export function registerVaultTools(app: App, api: ExtensionRegistry["api"], conf
     const cache = metadataCache.getFileCache(file);
     return cache ? getAllTags(cache) ?? [] : [];
   };
-  const write = async (operation: string, rawPath: string, change: (path: string) => Promise<unknown>) => {
-    const path = notePath(rawPath);
+  const write = async (operation: string, path: string, change: () => Promise<unknown>) => {
     if (!await confirm(operation, path)) throw new Error("Vault write cancelled.");
-    return change(path);
+    return change();
+  };
+  const writeToNote = (operation: string, rawPath: string, change: (file: TFile) => Promise<unknown>) => {
+    const path = notePath(rawPath);
+    const target = fileAt(path);
+    return write(operation, path, () => {
+      if (vault.getFileByPath(path) !== target) throw new Error("The target note changed before the write.");
+      return change(target);
+    });
   };
 
   register("search_notes", {
@@ -131,13 +138,15 @@ export function registerVaultTools(app: App, api: ExtensionRegistry["api"], conf
   register("create_note", {
     kind: "mutation", description: "Create a Markdown note in an existing vault folder. Fails if the file already exists.",
     schema: z.object({ path: pathSchema, content: z.string() }), output: noteInfo,
-    run: ({ path, content }) => write("Create note", path, async (safePath) => info(await vault.create(safePath, content))),
+    run({ path, content }) {
+      const safePath = notePath(path);
+      return write("Create note", safePath, async () => info(await vault.create(safePath, content)));
+    },
   });
   register("append_to_note", {
     kind: "mutation", description: "Append exact text to a Markdown note. Include any needed newlines.",
     schema: z.object({ path: pathSchema, text: z.string() }), output: noteInfo,
-    run: ({ path, text }) => write("Append to note", path, async (safePath) => {
-      const file = fileAt(safePath);
+    run: ({ path, text }) => writeToNote("Append to note", path, async (file) => {
       await vault.process(file, (content) => content + text);
       return info(file);
     }),
@@ -149,8 +158,7 @@ export function registerVaultTools(app: App, api: ExtensionRegistry["api"], conf
       value: z.json(),
     }),
     output: noteInfo,
-    run: ({ path, key, value }) => write("Set frontmatter property " + key, path, async (safePath) => {
-      const file = fileAt(safePath);
+    run: ({ path, key, value }) => writeToNote("Set frontmatter property " + key, path, async (file) => {
       await app.fileManager.processFrontMatter(file, (frontmatter) => { frontmatter[key] = value; });
       return info(file);
     }),
@@ -158,22 +166,23 @@ export function registerVaultTools(app: App, api: ExtensionRegistry["api"], conf
   register("toggle_task", {
     kind: "mutation", description: "Toggle the Markdown checkbox on a 1-based line returned by list_tasks.",
     schema: z.object({ path: pathSchema, line: z.number().int().min(1) }), output: taskInfo,
-    async run({ path, line }) {
-      const target = fileAt(notePath(path));
+    async run({ path: rawPath, line }) {
+      const path = notePath(rawPath);
+      const target = fileAt(path);
       const expected = (await vault.read(target)).split(/\r?\n/)[line - 1];
       const task = taskPattern.exec(expected ?? "");
       if (!task) throw new Error("No Markdown task on line " + line + ".");
-      return write("Toggle task on line " + line, path, async (safePath) => {
-        const file = fileAt(safePath);
+      return write("Toggle task on line " + line, path, async () => {
+        if (vault.getFileByPath(path) !== target) throw new Error("The target note changed before the write.");
         const completed = task[2] === " ";
-        await vault.process(file, (source) => {
+        await vault.process(target, (source) => {
           const pieces = source.split(/(\r?\n)/);
           const index = (line - 1) * 2;
-          if (file !== target || pieces[index] !== expected) throw new Error("The task changed before the write.");
+          if (pieces[index] !== expected) throw new Error("The task changed before the write.");
           pieces[index] = task[1] + (completed ? "x" : " ") + task[3] + task[4];
           return pieces.join("");
         });
-        return { path: file.path, line, text: task[4], completed };
+        return { path: target.path, line, text: task[4], completed };
       });
     },
   });

@@ -306,16 +306,43 @@ append = Mutation("append_to_note", {path: "Demo.md", text: " updated"})`, el, c
     add.click();
     const dialog = () => document.querySelector('[role="dialog"]');
     expect(dialog()?.textContent).toContain("Demo.md");
+    expect(await app.vault.read(file)).toBe("Initial");
     [...dialog()!.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!.click();
     await vi.waitFor(() => expect(el.textContent).toContain("Vault write cancelled"));
     expect(await app.vault.read(file)).toBe("Initial");
     add.click();
     [...dialog()!.querySelectorAll("button")].find((button) => button.textContent === "Confirm write")!.click();
     await vi.waitFor(async () => expect(await app.vault.read(file)).toBe("Initial updated"));
+    await vi.waitFor(() => expect(el.textContent).toContain("Initial updated"));
     await app.vault.modify(file, "Updated elsewhere");
     app.metadataCache.trigger("changed", file);
     app.metadataCache.trigger("resolved");
     await vi.waitFor(() => expect(el.textContent).toContain("Updated elsewhere"));
+  });
+
+  it("rejects a confirmed write if the note at the displayed path was replaced", async () => {
+    const { plugin, process, app } = await loadPlugin();
+    const file = await app.vault.create("Demo.md", "Original");
+    const el = container();
+    process(`root = Stack([Button("Add text", @Run(append))])
+append = Mutation("append_to_note", {path: "Demo.md", text: " updated"})`, el, context("Demo.md", 0));
+    const add = el.querySelector<HTMLButtonElement>('[data-component="Button"] button')!;
+    add.click();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Append to note");
+    await app.vault.rename(file, "Moved.md");
+    const replacement = await app.vault.create("Demo.md", "Replacement");
+    [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Confirm write")!.click();
+    await vi.waitFor(() => expect(el.textContent).toContain("The target note changed before the write."));
+    expect(await app.vault.read(file)).toBe("Original");
+    expect(await app.vault.read(replacement)).toBe("Replacement");
+
+    add.click();
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+    plugin.unload();
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(await app.vault.read(replacement)).toBe("Replacement");
   });
 });
 
