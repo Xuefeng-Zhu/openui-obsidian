@@ -1,7 +1,7 @@
 import { ButtonComponent } from "obsidian";
 import { isElementNode, resolveStateField } from "@openuidev/lang-core";
 import {
-  array, attr, domId, elements, enumValue, KeyedList, setText, text,
+  array, attr, domId, elements, enumValue, KeyedList, setDialogOpen, setText, text,
   type Builder, type DomNode, type Scope,
 } from "./dom";
 
@@ -9,12 +9,12 @@ export const stack: Builder = (node) => {
   const card = node.el.dataset.component === "Card";
   const body = node.el.createDiv({ cls: card ? ["openui-stack", "openui-card"] : "openui-stack" });
   return (props, scope) => {
-    body.dataset.direction = props.direction === "row" ? "row" : "column";
-    body.dataset.gap = enumValue(props.gap, ["none", "xs", "s", "m", "l", "xl", "2xl"], "m");
-    body.dataset.align = enumValue(props.align, ["start", "center", "end", "stretch", "baseline"], "stretch");
-    body.dataset.justify = enumValue(props.justify, ["start", "center", "end", "between", "around", "evenly"], "start");
-    body.dataset.wrap = String(props.wrap === true);
-    if (card) body.dataset.variant = enumValue(props.variant, ["card", "sunk", "clear"], "card");
+    attr(body, "data-direction", props.direction === "row" ? "row" : "column");
+    attr(body, "data-gap", enumValue(props.gap, ["none", "xs", "s", "m", "l", "xl", "2xl"], "m"));
+    attr(body, "data-align", enumValue(props.align, ["start", "center", "end", "stretch", "baseline"], "stretch"));
+    attr(body, "data-justify", enumValue(props.justify, ["start", "center", "end", "between", "around", "evenly"], "start"));
+    attr(body, "data-wrap", String(props.wrap === true));
+    if (card) attr(body, "data-variant", enumValue(props.variant, ["card", "sunk", "clear"], "card"));
     node.slot(body, props.children, scope);
   };
 };
@@ -233,7 +233,7 @@ export const carouselComponent: Builder = (node) => {
   node.el.setAttribute("aria-label", "Carousel");
   const update = carousel(node);
   return (props, scope) => {
-    node.el.dataset.variant = text(props.variant);
+    attr(node.el, "data-variant", enumValue(props.variant, ["card", "sunk"], "card"));
     update(props.children, scope);
   };
 };
@@ -255,12 +255,7 @@ export const modal: Builder = (node) => {
   close.onclick = () => dismiss();
   el.addEventListener("cancel", (event) => { event.preventDefault(); dismiss(); });
   el.addEventListener("click", (event) => { if (event.target === el) dismiss(); });
-  const toggle = (open: boolean) => {
-    if (el.open === open) return;
-    if (!el.isConnected || typeof el.showModal !== "function") el.open = open;
-    else if (open) el.showModal();
-    else el.close();
-  };
+  const toggle = (open: boolean) => setDialogOpen(el, open);
   node.cleanup(() => toggle(false));
   return (props, scope) => {
     const view = node.host.view;

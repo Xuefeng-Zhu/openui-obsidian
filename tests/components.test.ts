@@ -109,4 +109,47 @@ describe("Default library DOM", () => {
       dispose();
     }
   });
+
+  it("previews gallery images with keyboard navigation, captions and restored focus", () => {
+    const { el, renderer, dispose } = mountRenderer();
+    try {
+      renderer.replace(`root = Stack([ImageGallery([{src: ${photo}, alt: "First", details: "Caption one"},
+        {src: "https://example.com/two.png", alt: "Second", details: "Caption two"}])])`);
+      const thumbnail = el.querySelector<HTMLButtonElement>('[aria-label="Preview First"]')!;
+      const dialog = el.querySelector("dialog")!;
+      thumbnail.click();
+      expect(dialog.open).toBe(true);
+      expect(dialog.querySelector("figcaption")?.textContent).toBe("Caption one");
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Close preview");
+      dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+      expect(dialog.querySelector("img")?.alt).toBe("Second");
+      expect(dialog.querySelector("figcaption")?.textContent).toBe("Caption two");
+      dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(dialog.open).toBe(false);
+      expect(document.activeElement).toBe(thumbnail);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("renders icon category fallbacks and the text, banner and surface variations", () => {
+    const { el, renderer, dispose } = mountRenderer();
+    try {
+      renderer.replace(`root = Stack([icon, button, metric, banner, carousel, switches])
+icon = Icon("not-in-obsidian", "finance")
+button = IconButton("Add", Icon("not-in-obsidian", "finance"))
+metric = Text("number", "42", "+12", "metric")
+banner = ImageTextLarge(${photo}, "Photo", "Title", null, false)
+carousel = Carousel([[TextContent("Panel")]], "sunk")
+switches = SwitchGroup("prefs", [SwitchItem("Reminder", "Daily", "reminder")], "card")`);
+      expect(el.querySelector('[data-statement="icon"] [data-icon="dollar-sign"]')).not.toBeNull();
+      expect(el.querySelector('[data-statement="button"] button[data-icon="dollar-sign"]')).not.toBeNull();
+      expect(el.querySelector('[data-statement="metric"] .openui-numeric[data-tone="positive"]')?.textContent).toBe("+12");
+      expect(el.querySelector('[data-statement="banner"] [data-layout="banner"] .openui-strong')).toBeNull();
+      expect(el.querySelector('[data-component="Carousel"][data-variant="sunk"]')).not.toBeNull();
+      expect(el.querySelector('[data-component="SwitchGroup"] .openui-field[data-variant="card"]')).not.toBeNull();
+    } finally {
+      dispose();
+    }
+  });
 });

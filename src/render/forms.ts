@@ -316,6 +316,7 @@ export const choiceGroup: Builder = (node) => {
   node.cleanup(() => list.dispose());
   return (props, scope) => {
     const items = elements(props.items).map((item) => item.props);
+    if (switches) attr(field.container, "data-variant", enumValue(props.variant, ["clear", "card", "sunk"], "clear"));
     const defaults = Object.fromEntries(items.map((item) => [text(item.name), item.defaultChecked === true]));
     current = field.configure(props, scope, radio ? props.defaultValue : defaults);
     aggregate = { ...defaults, ...record(current) };

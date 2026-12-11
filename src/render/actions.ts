@@ -1,7 +1,7 @@
 import { ButtonComponent, setIcon } from "obsidian";
 import { ACTION_STEPS, isElementNode, type ActionPlan } from "@openuidev/lang-core";
 import { validate } from "@openuidev/lang-core";
-import { attr, enumValue, setText, text, type Builder, type DomNode, type Scope } from "./dom";
+import { attr, enumValue, iconName, setText, text, type Builder, type DomNode, type Scope } from "./dom";
 
 export function actionPlan(value: unknown): ActionPlan | undefined {
   if (value && typeof value === "object" && "steps" in value && Array.isArray(value.steps)) return value as ActionPlan;
@@ -51,7 +51,7 @@ export const button: Builder = (node) => {
     el.classList.toggle("mod-warning", props.type === "destructive");
     el.dataset.size = text(props.size) || "medium";
     if (iconOnly) {
-      const icon = isElementNode(props.icon) ? text(props.icon.props.name) : "";
+      const icon = isElementNode(props.icon) ? iconName(props.icon.props) : "";
       attr(el, "aria-label", label || "Action");
       attr(el, "title", label || null);
       el.dataset.shape = text(props.shape);

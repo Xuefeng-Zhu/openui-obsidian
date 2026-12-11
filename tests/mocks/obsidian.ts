@@ -437,6 +437,10 @@ export class SliderComponent extends BaseComponent<HTMLInputElement> {
 }
 
 export function setIcon(parent: HTMLElement, name: string) { parent.dataset.icon = name; }
+export function getIcon(name: string) {
+  return ["star", "plus", "dollar-sign", "circle-dot"].includes(name)
+    ? document.createElementNS("http://www.w3.org/2000/svg", "svg") : null;
+}
 
 export class ButtonComponent extends BaseComponent<HTMLButtonElement> {
   constructor(el: HTMLElement) { super(el.createEl("button", { type: "button" })); }

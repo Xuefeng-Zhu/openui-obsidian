@@ -2,7 +2,7 @@ import { ButtonComponent, setIcon, TFile } from "obsidian";
 import { ACTION_STEPS, isElementNode, isReactiveAssign, resolveStateField } from "@openuidev/lang-core";
 import { actionPlan, onAction } from "./actions";
 import {
-  array, attr, elements, enumValue, KeyedList, record, setText, text, webUrl,
+  array, attr, domId, elements, enumValue, iconName, KeyedList, record, setDialogOpen, setText, text, webUrl,
   type Builder, type DomNode, type Props, type Scope,
 } from "./dom";
 import { carousel } from "./layout";
@@ -11,8 +11,8 @@ export const markdown: Builder = (node) => {
   const body = node.el.createDiv("openui-markdown");
   const write = node.markdown(body);
   return (props) => {
-    node.el.dataset.size = text(props.size);
-    node.el.dataset.variant = text(props.variant);
+    attr(node.el, "data-size", text(props.size) || null);
+    attr(node.el, "data-variant", text(props.variant) || null);
     write(props.textMarkdown ?? props.text);
   };
 };
@@ -32,12 +32,16 @@ export const plain: Builder = (node) => {
   const label = node.el.createEl(node.el.dataset.component === "BoldText" ? "strong" : "span");
   const sub = node.el.createDiv("openui-hint");
   return (props) => {
-    node.el.dataset.size = text(props.size);
-    if (props.variant === "number") label.classList.add("openui-numeric");
-    else label.classList.remove("openui-numeric");
+    attr(node.el, "data-size", text(props.size) || null);
+    label.classList.toggle("openui-numeric", props.variant === "number");
     setText(label, props.value ?? props.text);
-    setText(sub, props.subtext);
-    sub.hidden = !sub.textContent;
+    const subtext = text(props.subtext);
+    const metric = props.subtextVariant === "metric";
+    sub.classList.toggle("openui-numeric", metric || props.subtextVariant === "number");
+    attr(sub, "data-tone", metric && subtext.startsWith("+") ? "positive" :
+      metric && subtext.startsWith("-") ? "negative" : null);
+    setText(sub, subtext);
+    attr(sub, "hidden", subtext ? null : "");
   };
 };
 
@@ -56,7 +60,7 @@ export const icon: Builder = (node) => {
   host.setAttribute("aria-hidden", "true");
   let previous: string | undefined;
   return (props) => {
-    const name = text(props.name);
+    const name = iconName(props);
     if (name === previous) return;
     previous = name;
     host.empty();
@@ -84,19 +88,86 @@ export const image: Builder = (node) => {
 
 export const gallery: Builder = (node) => {
   const host = node.el.createDiv("openui-gallery");
+  const dialog = node.el.createEl("dialog", { cls: ["openui-dialog", "openui-gallery-dialog"] });
+  const toolbar = dialog.createDiv("openui-dialog-header");
+  const title = toolbar.createEl("h3", { text: "Image preview" });
+  title.id = domId();
+  attr(dialog, "aria-labelledby", title.id);
+  const close = new ButtonComponent(toolbar).setIcon("x").buttonEl;
+  const figure = dialog.createEl("figure");
+  const fullImage = figure.createEl("img", { cls: "openui-image" });
+  const details = figure.createEl("figcaption");
+  const navigation = dialog.createDiv("openui-carousel-nav");
+  const previous = new ButtonComponent(navigation).setIcon("chevron-left").buttonEl;
+  const status = navigation.createSpan({ attr: { "aria-live": "polite" } });
+  const next = new ButtonComponent(navigation).setIcon("chevron-right").buttonEl;
+  for (const [button, label] of [[close, "Close preview"], [previous, "Previous image"], [next, "Next image"]] as const) {
+    button.type = "button";
+    attr(button, "aria-label", label);
+  }
+  let items: Props[] = [];
+  let selected = -1;
+  let opener: HTMLButtonElement | undefined;
+  const show = (index: number) => {
+    const item = items[index];
+    if (!item) return;
+    selected = index;
+    updateImage(node, fullImage, item.src, item.alt);
+    setText(details, item.details);
+    details.hidden = !details.textContent;
+    previous.disabled = index === 0;
+    next.disabled = index === items.length - 1;
+    navigation.hidden = items.length <= 1;
+    setText(status, (index + 1) + " / " + items.length);
+  };
+  const dismiss = () => {
+    setDialogOpen(dialog, false);
+    selected = -1;
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    opener = undefined;
+  };
+  close.onclick = dismiss;
+  previous.onclick = () => show(selected - 1);
+  next.onclick = () => show(selected + 1);
+  dialog.onclick = (event) => { if (event.target === dialog) dismiss(); };
+  dialog.addEventListener("cancel", (event) => { event.preventDefault(); dismiss(); });
+  dialog.onkeydown = (event) => {
+    if (event.key === "Escape") { event.preventDefault(); dismiss(); }
+    if (event.key === "ArrowLeft") { event.preventDefault(); show(selected - 1); }
+    if (event.key === "ArrowRight") { event.preventDefault(); show(selected + 1); }
+  };
   const images = new KeyedList(host, (item: Props, index) => text(item.src) || String(index), () => {
     const el = host.ownerDocument.createElement("figure");
-    const img = el.createEl("img", { cls: "openui-image" });
+    const button = el.createEl("button", { cls: "openui-gallery-thumbnail", type: "button" });
+    const img = button.createEl("img", { cls: "openui-image" });
     img.loading = "lazy";
     const caption = el.createEl("figcaption", { cls: "openui-hint" });
-    return { el, update(item) {
-      updateImage(node, img, item.src, item.alt);
-      setText(caption, item.details);
+    let item: Props;
+    button.onclick = () => {
+      opener = button;
+      show(items.indexOf(item));
+      setDialogOpen(dialog, true);
+      close.focus();
+    };
+    return { el, update(value) {
+      item = value;
+      updateImage(node, img, value.src, value.alt);
+      attr(button, "aria-label", text(value.alt) ? "Preview " + text(value.alt) : "Preview image " + (items.indexOf(value) + 1));
+      setText(caption, value.details);
       caption.hidden = !caption.textContent;
     } };
   });
-  node.cleanup(() => images.dispose());
-  return (props) => images.update(array(props.images).map(record));
+  node.cleanup(() => { setDialogOpen(dialog, false); images.dispose(); });
+  return (props) => {
+    const current = items[selected]?.src;
+    items = array(props.images).map(record);
+    images.update(items);
+    if (selected < 0) return;
+    if (items.length) {
+      const index = items.findIndex((item) => item.src === current);
+      show(index < 0 ? Math.min(selected, items.length - 1) : index);
+    } else dismiss();
+  };
 };
 
 export const callout: Builder = (node) => {
@@ -226,9 +297,10 @@ export const listItem: Builder = (node) => {
     const image = record(props.image);
     updateImage(node, img, image.src, image.alt);
     const label = text(props.actionLabel) || text(props.title);
-    action.buttonEl.hidden = props.action == null && props.actionLabel == null;
-    setText(action.buttonEl, label);
-    click(label, scope, props.action);
+    action.buttonEl.hidden = props.action == null;
+    setText(action.buttonEl, text(props.actionLabel) || "›");
+    attr(action.buttonEl, "aria-label", label || "Open item");
+    click(text(props.title), scope, props.action);
   };
 };
 
@@ -240,7 +312,8 @@ export const mediaText: Builder = (node) => {
   const title = content.createEl("span");
   const sub = content.createDiv("openui-hint");
   return (props, scope) => {
-    row.dataset.layout = text(props.layout);
+    const large = node.el.dataset.component === "ImageTextLarge";
+    row.dataset.layout = large ? "banner" : text(props.layout);
     row.dataset.iconVariant = text(props.iconVariant);
     row.dataset.iconSize = text(props.iconSize);
     icon.hidden = !isElementNode(props.icon);
@@ -253,7 +326,7 @@ export const mediaText: Builder = (node) => {
       attr(img, "width", null);
       attr(img, "height", null);
     }
-    title.classList.toggle("openui-strong", props.bold === true || node.el.dataset.component === "ImageTextLarge");
+    title.classList.toggle("openui-strong", props.bold === true || (large && props.bold !== false));
     setText(title, props.title);
     setText(sub, props.subtitle);
     sub.hidden = !sub.textContent;

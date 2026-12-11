@@ -1,4 +1,4 @@
-import { Component, MarkdownRenderer, type App } from "obsidian";
+import { Component, MarkdownRenderer, getIcon, type App } from "obsidian";
 import { isElementNode, type ElementNode, type ParsedRule } from "@openuidev/lang-core";
 import type { RendererView } from "@openuidev/lang-core/runtime";
 
@@ -35,6 +35,34 @@ export function webUrl(value: unknown, link = false): string | null {
     return null;
   }
   return null;
+}
+
+const categoryIcons = new Map(Object.entries({
+  accessibility: "accessibility", account: "user", animals: "cat", arrows: "arrow-right",
+  brands: "box", buildings: "building", charts: "chart-line", communication: "message-square",
+  connectivity: "wifi", cursors: "mouse-pointer", design: "palette", development: "code",
+  devices: "smartphone", emoji: "smile", files: "file", finance: "dollar-sign",
+  "food-beverage": "cooking-pot", gaming: "gamepad", home: "house", layout: "layout",
+  mail: "mail", math: "calculator", medical: "heart-pulse", multimedia: "music",
+  nature: "tree-pine", navigation: "map-pin", notifications: "bell", people: "users",
+  photography: "camera", science: "microscope", seasons: "sun", security: "shield",
+  shapes: "circle", shopping: "shopping-cart", social: "share-2", sports: "trophy",
+  sustainability: "leaf", text: "type", time: "clock", tools: "wrench", transportation: "car",
+  travel: "plane", weather: "cloud",
+}));
+
+export function iconName(props: Props) {
+  const name = text(props.name);
+  if (!name || getIcon(name)) return name;
+  const fallback = categoryIcons.get(text(props.category).trim().toLowerCase());
+  return fallback && getIcon(fallback) ? fallback : "circle-dot";
+}
+
+export function setDialogOpen(dialog: HTMLDialogElement, open: boolean) {
+  if (dialog.open === open) return;
+  if (!dialog.isConnected || typeof dialog.showModal !== "function") dialog.open = open;
+  else if (open) dialog.showModal();
+  else dialog.close();
 }
 
 export interface FieldValidation {
