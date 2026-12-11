@@ -1,10 +1,12 @@
 import { ButtonComponent, type App, type Component } from "obsidian";
-import type { ElementNode, Library, OpenUIError } from "@openuidev/lang-core";
+import {
+  resolveStateField, type ElementNode, type InferStateFieldValue, type Library, type OpenUIError, type StateField,
+} from "@openuidev/lang-core";
 import type { RendererView } from "@openuidev/lang-core/runtime";
 import { ProgramSession, type ProgramFrame, type ProgramOptions } from "../core/program";
 import type { OpenUILibrary } from "../core/extensions";
 import type { DefaultComponent } from "../core/library";
-import { button, followUp } from "./actions";
+import { button, dispatchAction, followUp } from "./actions";
 import { chart, chartDatum } from "./charts";
 import {
   callout, cardBlock, cardItem, code, entityList, followUps, gallery, heading, icon,
@@ -53,10 +55,26 @@ function createNode(host: DomHost, element: ElementNode, library?: Library) {
   function custom(node: DomNode): ReturnType<Builder> {
     const extension = (library as OpenUILibrary | undefined)?.components[name]?.component;
     if (!extension) return option(node);
+    let active = true;
+    node.cleanup(() => { active = false; });
     return (props, scope) => {
       const slots = new Map<HTMLElement, unknown>();
+      const view = host.view;
+      const formName = scope.form?.name;
       extension({
-        el: node.el, app: host.app, sourcePath: host.sourcePath, streaming: host.view.isStreaming,
+        el: node.el, app: host.app, sourcePath: host.sourcePath, streaming: view.isStreaming,
+        bindField<T = unknown>(field: string, value?: T): StateField<InferStateFieldValue<T>> {
+          const binding = resolveStateField<InferStateFieldValue<T>>(field, value, view.store, view.evaluationContext,
+            (key) => view.getFieldValue(formName, key),
+            (key, next) => view.setFieldValue(formName, name, key, next));
+          return {
+            ...binding,
+            setValue(next) { if (active) binding.setValue(next); },
+          };
+        },
+        async dispatchAction(label, action, options) {
+          if (active) await dispatchAction(node, scope, label, action, options?.submit);
+        },
       }, props, (parent, value = props.children) => { slots.set(parent, value); });
       for (const [parent, value] of slots) node.slot(parent, value, scope);
     };

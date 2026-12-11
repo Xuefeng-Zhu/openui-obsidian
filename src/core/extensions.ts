@@ -1,6 +1,6 @@
 import {
   BuiltinActionType, createLibrary, defineAction, defineComponent, defineFunction, generatePrompt,
-  type ActionEvent, type DefinedFunction, type Library, type ToolSpec,
+  type ActionEvent, type DefinedFunction, type InferStateFieldValue, type Library, type StateField, type ToolSpec,
 } from "@openuidev/lang-core";
 import type { App } from "obsidian";
 import { z } from "zod/v4";
@@ -11,6 +11,10 @@ export interface ComponentContext {
   app: App;
   sourcePath: string;
   streaming: boolean;
+  /** Read a field and write through to its binding or nearest form. */
+  bindField<T = unknown>(name: string, value?: T): StateField<InferStateFieldValue<T>>;
+  /** Dispatch in the nearest form. Use submit for primary-button validation. */
+  dispatchAction(label: string, action?: unknown, options?: { submit?: boolean }): Promise<void>;
 }
 
 export interface ComponentRegistration<T extends z.ZodObject> {

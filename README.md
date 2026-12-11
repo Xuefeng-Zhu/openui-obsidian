@@ -136,6 +136,8 @@ export default class GreetingPlugin extends Plugin {
 
 The component render callback receives a retained DOM element. Reuse its child elements across updates and call `children(container, value?)` to reconcile an OpenUI slot. The default slot value is `props.children`. During streaming, props can still be arriving.
 
+Use `ctx.bindField(props.name, props.value)` on each render to read a field's `value` and call its `setValue(next)` from a change handler. To accept a reactive binding in a prop, wrap its Zod schema in `reactive()` from `@openuidev/lang-core/runtime`. An unbound field reads and writes in its nearest form. A custom button can call `ctx.dispatchAction(label, props.action, { submit: true })` to dispatch with that form's values and apply the same validation as a primary button.
+
 Action handlers receive the Lang Core event and a context with the Obsidian app, source path and state. The optional third argument describes the action and defines its positional parameters in Zod schema order.
 
 Register a pure function with a Zod v4 parameter object and an optional return schema. Parameter order in the schema determines argument order in OpenUI Lang.

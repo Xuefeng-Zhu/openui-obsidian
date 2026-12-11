@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { isolateHistory } from "@codemirror/commands";
+import { reactive } from "@openuidev/lang-core/runtime";
 import type { App as ObsidianApp } from "obsidian";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import manifest from "../manifest.json";
@@ -309,6 +310,78 @@ describe("OpenUI settings", () => {
 });
 
 describe("active library and vault tools", () => {
+  it("binds custom inputs and submits the nearest form from a custom button", async () => {
+    const { plugin, process } = await loadPlugin();
+    plugin.api.registerComponent("WidgetInput", {
+      props: z.object({ name: z.string(), value: reactive(z.string().optional()) }),
+      description: "An extension text field.",
+      render(ctx, props) {
+        const input = ctx.el.querySelector("input") ?? ctx.el.createEl("input");
+        const field = ctx.bindField(props.name, props.value);
+        const value = field.value ?? "";
+        if (input.value !== value) input.value = value;
+        input.oninput = () => field.setValue(input.value);
+      },
+    });
+    plugin.api.registerComponent("WidgetSubmit", {
+      props: z.object({ action: z.unknown() }),
+      description: "An extension submit button.",
+      render(ctx, props) {
+        const button = ctx.el.querySelector("button") ?? ctx.el.createEl("button", { text: "Send" });
+        button.type = "button";
+        button.onclick = () => { void ctx.dispatchAction("Send", props.action, { submit: true }); };
+      },
+    });
+    const submit = vi.fn();
+    plugin.api.registerAction("SaveWidget", submit);
+    const el = container();
+    const ctx = context("Widgets.md", 0);
+    process(`root = Stack([bound, echo, left, right])
+$message = "Draft"
+bound = WidgetInput("message", $message)
+echo = TextContent($message)
+left = Form("left", Buttons([]), [FormControl("Entry", WidgetInput("entry"))])
+right = Form("right", Buttons([WidgetSubmit(@SaveWidget())]), [
+  FormControl("Entry", WidgetInput("entry")),
+  FormControl("Required", Input("required", "", "text", {required: true}))
+])`, el, ctx);
+
+    const bound = el.querySelector<HTMLInputElement>('[data-statement="bound"] input')!;
+    expect(bound.value).toBe("Draft");
+    enter(bound, "Updated");
+    await flush();
+    expect(el.querySelector('[data-statement="echo"]')?.textContent).toBe("Updated");
+
+    const left = el.querySelector<HTMLInputElement>('[data-statement="left"] input')!;
+    const right = el.querySelector<HTMLInputElement>('[data-statement="right"] [data-component="WidgetInput"] input')!;
+    const required = el.querySelector<HTMLInputElement>('[data-statement="right"] [data-component="Input"] input')!;
+    const button = el.querySelector<HTMLButtonElement>('[data-component="WidgetSubmit"] button')!;
+    enter(left, "Other form");
+    await flush();
+    expect(right.value).toBe("");
+    enter(right, "Current form");
+    button.click();
+    await flush();
+    expect(submit).not.toHaveBeenCalled();
+    expect(required.getAttribute("aria-invalid")).toBe("true");
+
+    enter(required, "Valid");
+    button.click();
+    await flush();
+    expect(submit).toHaveBeenCalledOnce();
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+      formName: "right",
+      formState: { right: {
+        entry: { value: "Current form", componentType: "WidgetInput" },
+        required: { value: "Valid", componentType: "input" },
+      } },
+    }), expect.anything());
+    ctx.owner.unload();
+    button.click();
+    await flush();
+    expect(submit).toHaveBeenCalledOnce();
+  });
+
   it("registers typed functions in live blocks and the prompt until disposed", async () => {
     const { plugin, process } = await loadPlugin();
     const el = container();
