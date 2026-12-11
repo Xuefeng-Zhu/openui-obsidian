@@ -203,6 +203,8 @@ export class Workspace extends Events {
   getLeavesOfType(type: string) { return [...this.leaves].filter((leaf) => leaf.view?.getViewType() === type); }
   async revealLeaf(leaf: WorkspaceLeaf) { this.activeLeaf = leaf; }
   getActiveFile() { return this.activeLeaf?.file ?? null; }
+  get activeEditor() { return this.activeLeaf?.view instanceof MarkdownView ? this.activeLeaf.view : null; }
+  getMostRecentLeaf() { return [...this.leaves].reverse().find((leaf) => leaf.view instanceof MarkdownView) ?? null; }
 }
 
 export class WorkspaceLeaf {
@@ -242,12 +244,28 @@ export abstract class ItemView extends Component {
   async onClose() {}
 }
 
+export class MarkdownView extends ItemView {
+  editor?: unknown;
+  get file() { return this.leaf.file; }
+  getViewType() { return "markdown"; }
+  getDisplayText() { return this.file?.name ?? "Markdown"; }
+}
+
 type Processor = (source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => void | Promise<void>;
 
 export class Plugin extends Component {
   readonly codeBlocks = new Map<string, Processor>();
   readonly commands = new Map<string, Command>();
   readonly settingTabs: PluginSettingTab[] = [];
+  readonly ribbonIcons: HTMLElement[] = [];
+  addRibbonIcon(icon: string, title: string, callback: (event: MouseEvent) => unknown) {
+    const button = document.createElement("button");
+    button.dataset.icon = icon;
+    button.title = title;
+    button.onclick = callback;
+    this.ribbonIcons.push(button);
+    return button;
+  }
   addSettingTab(tab: PluginSettingTab) { this.settingTabs.push(tab); }
   constructor(readonly app: App = new App(), manifest?: Pick<PluginManifest, "id">) {
     super();

@@ -1,10 +1,15 @@
-import { MarkdownRenderChild, Notice, Plugin, type MarkdownPostProcessorContext } from "obsidian";
+import {
+  MarkdownRenderChild, MarkdownView, Notice, Plugin,
+  type Component, type MarkdownFileInfo, type MarkdownPostProcessorContext,
+} from "obsidian";
 import { BuiltinActionType, type ActionEvent } from "@openuidev/lang-core";
-import { OpenUIRenderer } from "./render";
+import { OpenUIRenderer, type RendererOptions } from "./render";
 import { webUrl } from "./render/dom";
 import { BlockStateStore, sourceHash } from "./state";
 import { ExtensionRegistry } from "./core/extensions";
-import { ConfirmWriteModal } from "./modals";
+import { ConfirmWriteModal, SystemPromptModal } from "./modals";
+import { ChatView, chatViewType } from "./chat";
+import { streamCompletion, type ChatMessage } from "./llm";
 import { registerVaultTools } from "./vault-tools";
 import { loadSettings, OpenUISettingTab, type OpenUISettings } from "./settings";
 
@@ -56,7 +61,7 @@ class OpenUIBlock extends MarkdownRenderChild {
   }
 
   private action(action: ActionEvent) {
-    this.plugin.handleAction(this.containerEl, action, this.location.path, this.renderer?.state ?? {});
+    this.plugin.handleAction(this.containerEl, action, this.location.path, this.renderer?.state ?? {}, this.source);
   }
 }
 
@@ -76,10 +81,48 @@ export default class OpenUIPlugin extends Plugin {
   private savedSettings?: OpenUISettings;
   private blockData: object = { version: 1, files: {} };
   private writes = Promise.resolve();
+  private openingChat?: Promise<ChatView | undefined>;
+  private promptModal?: SystemPromptModal;
+
+  get noteEditor(): MarkdownFileInfo | undefined {
+    const { workspace } = this.app;
+    if (workspace.activeEditor?.editor) return workspace.activeEditor;
+    const view = workspace.getMostRecentLeaf(workspace.rootSplit)?.view;
+    return view instanceof MarkdownView && view.editor && view.file ? view : undefined;
+  }
+
+  openChat() {
+    if (this.stopped) return Promise.resolve(undefined);
+    return this.openingChat ??= this.revealChat().catch(() => {
+      new Notice("OpenUI could not open the chat pane.");
+      return undefined;
+    }).finally(() => { this.openingChat = undefined; });
+  }
+
+  private async revealChat() {
+    const { workspace } = this.app;
+    let leaf = workspace.getLeavesOfType(chatViewType)[0];
+    if (!leaf) {
+      const right = workspace.getRightLeaf(false);
+      if (!right) throw new Error("No workspace leaf available.");
+      leaf = right;
+      await leaf.setViewState({ type: chatViewType, active: true });
+    }
+    if (this.stopped) {
+      leaf.detach();
+      return;
+    }
+    await workspace.revealLeaf(leaf);
+    return leaf.view instanceof ChatView ? leaf.view : undefined;
+  }
+
+  complete(messages: ChatMessage[], signal: AbortSignal) {
+    return streamCompletion(this.settings, [{ role: "system", content: this.systemPrompt }, ...messages], signal);
+  }
 
   createRenderer(
-    container: HTMLElement, owner: import("obsidian").Component, sourcePath: string,
-    options: Pick<import("./render").RendererOptions, "callbacks" | "initialState"> = {},
+    container: HTMLElement, owner: Component, sourcePath: string,
+    options: Pick<RendererOptions, "callbacks" | "initialState"> = {},
   ) {
     const renderer = new OpenUIRenderer(container, {
       app: this.app, owner, sourcePath, ...options, library: this.extensions.library,
@@ -95,12 +138,18 @@ export default class OpenUIPlugin extends Plugin {
 
   get systemPrompt() { return this.extensions.library.prompt(); }
 
-  handleAction(container: HTMLElement, action: ActionEvent, path: string, state: Record<string, unknown>) {
+  handleAction(
+    container: HTMLElement, action: ActionEvent, path: string, state: Record<string, unknown>, source: string,
+    chat?: ChatView,
+  ) {
     const event = new CustomEvent<ActionEvent>("openui-action", { detail: action, bubbles: true, cancelable: true });
     if (!container.dispatchEvent(event)) return;
     if (action.type === BuiltinActionType.OpenUrl) {
       const url = webUrl(action.params?.url, true);
       if (url) container.ownerDocument.defaultView?.open(url, "_blank", "noopener,noreferrer");
+    } else if (action.type === BuiltinActionType.ContinueConversation) {
+      if (chat) chat.followUp(action, state, path, source);
+      else void this.openChat().then((view) => view?.followUp(action, state, path, source));
     } else {
       const handler = this.extensions.getAction(action.type);
       if (handler) {
@@ -163,6 +212,16 @@ export default class OpenUIPlugin extends Plugin {
       return this.savePluginData();
     });
     this.addSettingTab(new OpenUISettingTab(this));
+    this.registerView(chatViewType, (leaf) => new ChatView(leaf, this));
+    this.addRibbonIcon("messages-square", "OpenUI: Open chat", () => { void this.openChat(); });
+    this.addCommand({ id: "open-chat", name: "Open chat", callback: () => { void this.openChat(); } });
+    this.addCommand({
+      id: "show-system-prompt", name: "Show system prompt", callback: () => {
+        this.promptModal?.close();
+        this.promptModal = new SystemPromptModal(this.app, this.systemPrompt);
+        this.promptModal.open();
+      },
+    });
     registerVaultTools(this.app, this.api, this.confirmWrite);
     this.registerEvent(this.app.metadataCache.on("changed", this.refreshVaultQueries));
     this.registerEvent(this.app.metadataCache.on("resolved", this.refreshVaultQueries));
@@ -188,6 +247,8 @@ export default class OpenUIPlugin extends Plugin {
   onunload() {
     this.stopped = true;
     clearTimeout(this.vaultRefresh);
+    this.promptModal?.close();
+    for (const leaf of this.app.workspace.getLeavesOfType(chatViewType)) leaf.detach();
     for (const modal of this.writeModals) modal.close();
     for (const block of this.blocks.values()) block.unload();
     this.blocks.clear();

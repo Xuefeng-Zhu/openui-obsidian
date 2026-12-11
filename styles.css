@@ -213,3 +213,43 @@
 .openui-diagnostics summary { cursor: pointer; }
 .openui-diagnostics ul { margin-block: var(--size-4-2) 0; }
 .openui-diagnostics li + li { margin-block-start: var(--size-4-1); }
+
+.openui-chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-3);
+  overflow: hidden;
+}
+.openui-transcript {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.openui-chat-user {
+  margin-block: var(--size-4-3);
+  padding: var(--size-4-2);
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.openui-chat-assistant {
+  margin-block: var(--size-4-3);
+}
+.openui-composer textarea,
+.openui-prompt textarea,
+.openui-prompt-source {
+  display: block;
+  width: 100%;
+  min-height: calc(var(--size-4-4) * 3);
+}
+.openui-prompt-source {
+  height: calc(var(--size-4-4) * 20);
+  font-family: var(--font-monospace);
+}
+.openui-chat-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+  margin-top: var(--size-4-2);
+}

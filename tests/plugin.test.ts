@@ -247,3 +247,76 @@ append = Mutation("append_to_note", {path: "Demo.md", text: " updated"})`, el, c
     await vi.waitFor(() => expect(el.textContent).toContain("Updated elsewhere"));
   });
 });
+
+describe("OpenUI chat pane", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("opens from ribbon and command, streams via the native renderer, and follows up with state", async () => {
+    const { plugin, mock, app } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only", renderThrottleMs: 0 });
+    const encoder = new TextEncoder();
+    let response!: ReadableStreamDefaultController<Uint8Array>;
+    const request = vi.fn<typeof fetch>().mockImplementation(async () => new Response(new ReadableStream({
+      start(controller) { response = controller; },
+    })));
+    vi.stubGlobal("fetch", request);
+    mock.ribbonIcons[0].click();
+    mock.commands.get("open-chat")?.callback?.();
+    await vi.waitFor(() => expect(app.workspace.getLeavesOfType("openui-chat")).toHaveLength(1));
+    const pane = app.workspace.getLeavesOfType("openui-chat")[0].view!.contentEl;
+    const button = (label: string) => [...pane.querySelectorAll("button")].find((el) => el.textContent === label)!;
+    const send = (content: string) => response.enqueue(encoder.encode("data: " + JSON.stringify({
+      choices: [{ delta: { content } }],
+    }) + "\n\n"));
+    const finish = () => response.enqueue(encoder.encode("data: [DONE]\n\n"));
+    enter(pane.querySelector("textarea")!, "Build a tracker");
+    button("Send").click();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+    const first = JSON.parse(String(request.mock.calls[0][1]?.body));
+    expect(first.messages[0].content).toContain("search_notes");
+    expect(first.messages[1]).toEqual({ role: "user", content: "Build a tracker" });
+    send('root = Stack([title, field, next])\ntitle = TextContent("Tracker")\n$label = "Defaults"\n');
+    await vi.waitFor(() => expect(pane.textContent).toContain("Tracker"));
+    const title = pane.querySelector('[data-statement="title"]');
+    expect(pane.querySelector('[aria-live="polite"]')?.textContent).toBe("Streaming…");
+    send('field = Input("label", "Label", "text", null, $label)\nnext = Button("Continue", @ToAssistant("Refine it", "tracker"))');
+    finish();
+    await vi.waitFor(() => expect(pane.querySelector('[aria-live="polite"]')?.textContent).toBe("Done"));
+    expect(pane.querySelector('[data-statement="title"]')).toBe(title);
+
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    button("Copy source").click();
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('TextContent("Tracker")'));
+    enter(pane.querySelector("input")!, "Edited");
+    button("Continue").click();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    const second = JSON.parse(String(request.mock.calls[1][1]?.body));
+    expect(second.messages[2]).toMatchObject({ role: "assistant", content: expect.stringContaining("root = Stack") });
+    expect(second.messages[3].content).toContain('"$label":"Edited"');
+    expect(second.messages[3].content).toContain('"context":"tracker"');
+    button("Stop").click();
+    await vi.waitFor(() => expect(pane.textContent).toContain("Stopped"));
+    expect(request.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  });
+
+  it("shows provider failures through an aria-live status and copies the current system prompt", async () => {
+    const { plugin, mock, app } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only" });
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":{"message":"test-only invalid"}}', { status: 401 })));
+    mock.commands.get("show-system-prompt")?.callback?.();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector("textarea")?.value).toBe(plugin.systemPrompt);
+    dialog.querySelector("button")!.click();
+    expect(writeText).toHaveBeenCalledWith(plugin.systemPrompt);
+    const view = await plugin.openChat();
+    const pane = app.workspace.getLeavesOfType("openui-chat")[0].view!.contentEl;
+    expect(view).toBeDefined();
+    enter(pane.querySelector("textarea")!, "Generate");
+    [...pane.querySelectorAll("button")].find((el) => el.textContent === "Send")!.click();
+    await vi.waitFor(() => expect(pane.querySelector('[aria-live="polite"]')?.textContent).toContain("Error — HTTP 401"));
+    expect(pane.textContent).not.toContain("test-only");
+  });
+});

@@ -1,4 +1,4 @@
-import { Modal, Setting, type App } from "obsidian";
+import { Modal, Notice, Setting, type App } from "obsidian";
 
 export class ConfirmWriteModal extends Modal {
   private accepted = false;
@@ -24,5 +24,57 @@ export class ConfirmWriteModal extends Modal {
   onClose() {
     this.contentEl.empty();
     this.finish(this.accepted);
+  }
+}
+
+export class PromptModal extends Modal {
+  constructor(app: App, private readonly submit: (prompt: string) => void) { super(app); }
+
+  onOpen() {
+    this.setTitle("Ask into current note");
+    const input = this.contentEl.createDiv("openui-prompt");
+    let prompt = "";
+    const run = (event?: KeyboardEvent) => {
+      if (event && (event.key !== "Enter" || (!event.ctrlKey && !event.metaKey))) return;
+      if (!prompt.trim()) return;
+      event?.preventDefault();
+      this.close();
+      this.submit(prompt.trim());
+    };
+    new Setting(input).setName("Prompt").addTextArea((field) => {
+      field.inputEl.setAttribute("aria-label", "Prompt");
+      field.inputEl.addEventListener("keydown", run);
+      field.onChange((value) => { prompt = value; });
+      field.inputEl.focus();
+    });
+    new Setting(this.contentEl)
+      .addButton((button) => button.setButtonText("Cancel").onClick(() => this.close()))
+      .addButton((button) => button.setButtonText("Ask").setCta().onClick(() => run()));
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
+export class SystemPromptModal extends Modal {
+  constructor(app: App, private readonly prompt: string) { super(app); }
+
+  onOpen() {
+    this.setTitle("OpenUI system prompt");
+    const source = this.contentEl.createEl("textarea", { cls: "openui-prompt-source", attr: { "aria-label": "System prompt" } });
+    source.readOnly = true;
+    source.value = this.prompt;
+    new Setting(this.contentEl).addButton((button) => button.setButtonText("Copy prompt")
+      .onClick(() => copyText(this.prompt, "System prompt copied.")));
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
+export async function copyText(source: string, success: string) {
+  try {
+    await navigator.clipboard.writeText(source);
+    new Notice(success);
+  } catch {
+    new Notice("OpenUI could not access the clipboard.");
   }
 }
