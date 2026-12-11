@@ -123,3 +123,42 @@ describe("Obsidian code blocks", () => {
     expect(el.querySelector("input")).toBe(input);
   });
 });
+
+describe("OpenUI settings", () => {
+  it("uses native settings rows and saves settings alongside existing block state", async () => {
+    const { plugin, mock, process, app } = await loadPlugin();
+    const el = container();
+    process(program, el, context("Demo.md", 0));
+    enter(el.querySelector("input")!, "Saved value");
+    const tab = mock.settingTabs[0];
+    tab.display();
+    const rows = [...tab.containerEl.querySelectorAll(".setting-item")];
+    expect(rows.map((row) => row.querySelector(".setting-item-name")?.textContent)).toEqual([
+      "Base URL", "API key", "Model", "Temperature", "Max tokens", "Confirm before vault writes", "Persist state", "Render throttle (ms)",
+    ]);
+    const key = rows[1].querySelector("input")!;
+    expect(key.type).toBe("password");
+    enter(key, "test-only");
+    enter(rows[3].querySelector("input")!, "1.2");
+    enter(rows[4].querySelector("input")!, "-10");
+    await flush();
+    expect(plugin.settings.maxTokens).toBe(8192);
+    expect(plugin.settings.temperature).toBe(1.2);
+    expect(await mock.loadData()).toMatchObject({
+      files: { "Demo.md": { "line:0": { $note: "Saved value" } } },
+      settings: { apiKey: "test-only", temperature: 1.2 },
+    });
+    rows[6].querySelector<HTMLElement>('[role="checkbox"]')!.click();
+    enter(el.querySelector("input")!, "Unsaved value");
+    await flush();
+    plugin.unload();
+    const reloaded = await loadPlugin(app);
+    reloaded.process(program, el, context("Demo.md", 0));
+    expect(el.querySelector("input")?.value).toBe("Draft");
+    expect(reloaded.plugin.settings.apiKey).toBe("test-only");
+    expect(await reloaded.mock.loadData()).toMatchObject({
+      files: { "Demo.md": { "line:0": { $note: "Saved value" } } },
+      settings: { persistState: false },
+    });
+  });
+});

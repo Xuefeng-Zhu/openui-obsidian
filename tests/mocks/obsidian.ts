@@ -236,6 +236,8 @@ type Processor = (source: string, el: HTMLElement, ctx: MarkdownPostProcessorCon
 export class Plugin extends Component {
   readonly codeBlocks = new Map<string, Processor>();
   readonly commands = new Map<string, Command>();
+  readonly settingTabs: PluginSettingTab[] = [];
+  addSettingTab(tab: PluginSettingTab) { this.settingTabs.push(tab); }
   constructor(readonly app: App = new App(), manifest?: Pick<PluginManifest, "id">) {
     super();
     this.id = manifest?.id ?? "plugin";
@@ -438,4 +440,10 @@ export function requestUrl(request: RequestUrlParam | string): RequestUrlRespons
     json: { get: () => response.then((value) => value.json) },
     arrayBuffer: { get: () => response.then((value) => value.arrayBuffer) },
   }) as RequestUrlResponsePromise;
+}
+
+export class PluginSettingTab {
+  readonly containerEl = document.createElement("div");
+  constructor(readonly app: App, readonly plugin: Plugin) {}
+  display() {}
 }

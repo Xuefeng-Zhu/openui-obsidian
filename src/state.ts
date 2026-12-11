@@ -1,5 +1,5 @@
 type BlockState = Record<string, unknown>;
-type StateWriter = (data: unknown) => Promise<void>;
+type StateWriter = (data: { version: number; files: Record<string, Record<string, BlockState>> }) => void;
 
 function isRecord(value: unknown): value is BlockState {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -11,9 +11,8 @@ function bindings(state: BlockState) {
 
 export class BlockStateStore {
   private readonly entries = new Map<string, Map<string, BlockState>>();
-  private writes = Promise.resolve();
 
-  constructor(saved: unknown, private readonly write: StateWriter, private readonly onError: () => void) {
+  constructor(saved: unknown, private readonly write: StateWriter) {
     if (!isRecord(saved) || saved.version !== 1 || !isRecord(saved.files)) return;
     for (const [path, blocks] of Object.entries(saved.files)) {
       if (!isRecord(blocks)) continue;
@@ -44,7 +43,7 @@ export class BlockStateStore {
   private save() {
     const files = Object.fromEntries(Array.from(this.entries, ([file, blocks]) => [file, Object.fromEntries(blocks)]));
     const snapshot = { version: 1, files };
-    this.writes = this.writes.then(() => this.write(snapshot)).catch(this.onError);
+    this.write(snapshot);
   }
 }
 

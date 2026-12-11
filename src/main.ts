@@ -3,6 +3,7 @@ import { BuiltinActionType, type ActionEvent } from "@openuidev/lang-core";
 import { OpenUIRenderer } from "./render";
 import { webUrl } from "./render/dom";
 import { BlockStateStore, sourceHash } from "./state";
+import { loadSettings, OpenUISettingTab, type OpenUISettings } from "./settings";
 
 type BlockLocation = { path: string; key: string; docId: string };
 const noTools: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = Object.create(null);
@@ -24,7 +25,7 @@ class OpenUIBlock extends MarkdownRenderChild {
   onload() {
     const { key, path } = this.location;
     // Capture the stored state once. In-progress changes already live in this runtime.
-    const initial = this.state.get(path, key);
+    const initial = this.plugin.settings.persistState ? this.state.get(path, key) : undefined;
     this.renderer = new OpenUIRenderer(this.containerEl, {
       app: this.plugin.app,
       sourcePath: path,
@@ -33,7 +34,7 @@ class OpenUIBlock extends MarkdownRenderChild {
       toolProvider: () => noTools,
       callbacks: () => ({
         onAction: (event) => this.action(event),
-        onStateUpdate: (values) => { if (path) this.state.set(path, key, values); },
+        onStateUpdate: (values) => { if (path && this.plugin.settings.persistState) this.state.set(path, key, values); },
       }),
     });
     this.renderer.replace(this.source);
@@ -70,6 +71,24 @@ export default class OpenUIPlugin extends Plugin {
   private readonly blocks = new Map<HTMLElement, OpenUIBlock>();
   private state!: BlockStateStore;
   private stopped = false;
+  settings = loadSettings(undefined);
+  private savedSettings?: OpenUISettings;
+  private blockData: object = { version: 1, files: {} };
+  private writes = Promise.resolve();
+
+  updateSettings(update: Partial<OpenUISettings>) {
+    this.settings = loadSettings({ ...this.settings, ...update });
+    this.savedSettings = this.settings;
+    this.savePluginData();
+  }
+
+  private savePluginData() {
+    const snapshot = { ...this.blockData, ...(this.savedSettings && { settings: this.savedSettings }) };
+    this.writes = this.writes.then(() => this.saveData(snapshot)).catch(() => {
+      new Notice("OpenUI could not save plugin data.");
+    });
+    return this.writes;
+  }
 
   async onload() {
     this.stopped = false;
@@ -80,9 +99,16 @@ export default class OpenUIPlugin extends Plugin {
       new Notice("OpenUI could not load saved block state.");
     }
     if (this.stopped) return;
-    this.state = new BlockStateStore(saved, (data) => this.saveData(data), () => {
-      new Notice("OpenUI could not save block state.");
+    const savedSettings = saved && typeof saved === "object" && "settings" in saved ? saved.settings : undefined;
+    this.settings = loadSettings(savedSettings);
+    if (savedSettings !== undefined) this.savedSettings = this.settings;
+    const stateData = saved && typeof saved === "object" && "files" in saved ? { version: 1, files: saved.files } : undefined;
+    if (stateData) this.blockData = stateData;
+    this.state = new BlockStateStore(saved, (data) => {
+      this.blockData = data;
+      return this.savePluginData();
     });
+    this.addSettingTab(new OpenUISettingTab(this));
     this.registerMarkdownCodeBlockProcessor("openui", (source, el, context) => this.processBlock(source, el, context));
     this.addCommand({
       id: "reset-note-state",
