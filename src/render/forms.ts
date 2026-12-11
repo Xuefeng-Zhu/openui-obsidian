@@ -11,9 +11,15 @@ export const form: Builder = (node) => {
   const fields = el.createDiv("openui-fields");
   const buttons = el.createDiv("openui-form-actions");
   const scope: FormScope = { name: "", fields: new Set() };
+  const primaryButton = 'button[data-variant="primary"]:not(:disabled)';
   node.on(el, "submit", (event) => {
     event.preventDefault();
-    buttons.querySelector<HTMLButtonElement>('button[data-variant="primary"]:not(:disabled)')?.click();
+    buttons.querySelector<HTMLButtonElement>(primaryButton)?.click();
+  });
+  node.on(buttons, "mousedown", (event) => {
+    // A blur error can move the submit button out from under the pointer before the click.
+    if (event.button === 0 && fields.contains(el.ownerDocument.activeElement) &&
+      event.target instanceof Element && event.target.closest(primaryButton)) event.preventDefault();
   });
   node.on(el, "keydown", (event) => {
     const target = event.target;

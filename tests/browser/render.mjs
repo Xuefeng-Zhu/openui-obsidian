@@ -59,7 +59,8 @@ table = EditableTable("Orders", [{type: "text", header: "Description"}, {type: "
 actions = Table([Col("Task", ["Check the ridge relay battery"]), Col("Note", ["Field Notes/Relay Survey.md"]),
   Col("Toggle", [Button("Complete", null, "secondary")], "action")])
 form = Form("Contact", Buttons([Button("Send")]), [FormControl("Name", Input("name", "Name", "text", {required: true}), "Full name"),
-  FormControl("City", Select("city", [SelectItem("Athens", "Athens")], null, null, null, "large"))])
+  FormControl("City", Select("city", [SelectItem("Athens", "Athens")], null, null, null, "large")),
+  FormControl("Summary", TextArea("summary", "Summary", 2, {required: true}))])
 code = CodeBlock("text", ${JSON.stringify("Unbroken".repeat(48))})`;
 
 let browser;
@@ -173,13 +174,16 @@ test("operates native keyboard controls, announces updates and honors reduced mo
     assert.equal(await page.getByRole("tab", { name: "Second", selected: true }).count(), 1);
     assert.equal(await page.getByRole("tabpanel", { name: "Second" }).isVisible(), true);
     const field = page.getByRole("textbox", { name: "Name" });
-    await page.getByRole("button", { name: "Send", exact: true }).press("Enter");
+    await page.getByRole("textbox", { name: "Summary" }).focus();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
     assert.equal(await field.getAttribute("aria-invalid"), "true");
     assert.equal(await field.evaluate((el) => el === document.activeElement), true);
     assert.equal(await field.evaluate((el) => getComputedStyle(el).borderTopColor), "rgb(195, 44, 67)");
-    const fieldError = page.getByText("This field is required", { exact: true });
+    const fieldError = page.locator(".openui-field-error").filter({ hasText: "This field is required" }).first();
     assert.equal(await fieldError.isVisible(), true);
-    assert.equal(await fieldError.evaluate((el) => getComputedStyle(el.parentElement).fontWeight), "600");
+    assert.equal(await fieldError.evaluate((el) => getComputedStyle(el).fontWeight), "600");
+    await page.getByRole("button", { name: "Send", exact: true }).press("Enter");
+    assert.equal(await field.evaluate((el) => el === document.activeElement), true);
     const scroll = page.getByRole("region", { name: "Scrollable cards" });
     await scroll.focus();
     await scroll.press("ArrowRight");
