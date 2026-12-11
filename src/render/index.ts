@@ -220,8 +220,7 @@ export class OpenUIRenderer {
     this.mount.remove();
   }
 
-  private showDiagnostics() {
-    const errors = [...this.programErrors, ...this.renderErrors];
+  private showDiagnostics(errors: OpenUIError[]) {
     const key = JSON.stringify(errors);
     if (this.diagnosticsKey === key) return;
     this.diagnosticsKey = key;
@@ -248,7 +247,7 @@ export class OpenUIRenderer {
     const { tree, view } = frame;
     this.renderErrors = [];
     this.root.update(tree.root ? [tree.root] : []);
-    this.showDiagnostics();
+    this.showDiagnostics(view.isStreaming ? this.programErrors : [...this.programErrors, ...this.renderErrors]);
     const { __openui_errors: errors, __openui_refetching: refetching } = view.queryManager.getSnapshot();
     this.failureItems.update(errors.filter(({ source }) => source === "query" || source === "mutation"));
     attr(this.failures, "hidden", this.failures.childElementCount ? null : "");

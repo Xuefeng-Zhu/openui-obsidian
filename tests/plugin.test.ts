@@ -62,18 +62,26 @@ describe("Obsidian code blocks", () => {
     const owner = new Component();
     owner.load();
     disposables.push(() => owner.unload());
-    const renderer = plugin.createRenderer(el, owner as never, "Errors.md");
+    const onError = vi.fn();
+    const renderer = plugin.createRenderer(el, owner as never, "Errors.md", { callbacks: () => ({ onError }) });
     const render = (label: string) => renderer.replace(
       `root = Stack([TextContent("Before"), widget, TextContent("After")])\nwidget = FlakyWidget("${label}")`,
       streaming,
     );
     const diagnostic = el.querySelector("details")!;
     const content = el.querySelector(".openui-content")!;
-    render("broken");
+    renderer.replace('root = Stack([TextContent("Before"), widget, TextContent("After")])\nwidget = FlakyWidget("broken")');
     expect(content.textContent).toBe("BeforeAfter");
     expect(content.querySelector('[data-statement="widget"]')).toBeNull();
     expect(diagnostic.textContent).toContain("render-error");
     expect(diagnostic.textContent).toContain("Widget rejected the label");
+    if (streaming) {
+      onError.mockClear();
+      renderer.push("\n");
+      expect(content.textContent).toBe("BeforeAfter");
+      expect(diagnostic.hidden).toBe(true);
+      expect(onError.mock.calls).toEqual([[[]]]);
+    }
     render("Working");
     const label = content.querySelector("strong");
     expect(label?.textContent).toBe("Working");
@@ -81,12 +89,20 @@ describe("Obsidian code blocks", () => {
     render("broken");
     expect(content.querySelector("strong")).toBe(label);
     expect(content.textContent).toBe("BeforeWorkingAfter");
-    expect(diagnostic.textContent).toContain("render-error");
+    expect(diagnostic.hidden).toBe(streaming);
     render("Recovered");
     if (streaming) renderer.end();
     expect(content.querySelector("strong")).toBe(label);
     expect(content.textContent).toBe("BeforeRecoveredAfter");
     expect(diagnostic.hidden).toBe(true);
+    if (streaming) {
+      expect(onError.mock.calls).toEqual([[[]]]);
+      render("broken");
+      expect(diagnostic.hidden).toBe(true);
+      renderer.end();
+      expect(diagnostic.textContent).toContain("render-error");
+      expect(onError).toHaveBeenCalledTimes(2);
+    }
   });
 
   it("persists state per note and section across a plugin reload and resets only the active note", async () => {
