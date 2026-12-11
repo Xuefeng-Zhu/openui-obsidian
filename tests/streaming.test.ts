@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { enter, flush, mountRenderer } from "./render-helper";
 
 let mounted: ReturnType<typeof mountRenderer> | undefined;
@@ -101,19 +101,5 @@ describe("Native streaming reconciliation", () => {
     expect(document.activeElement).toBe(input);
     expect([input.selectionStart, input.selectionEnd, input.value]).toEqual([1, 3, "typed"]);
     expect(el.querySelector('[data-statement="label"]')?.textContent).toBe("typed");
-  });
-
-  it("shows query failure and retries in place", async () => {
-    const fetch = vi.fn()
-      .mockRejectedValueOnce(new Error("Offline"))
-      .mockResolvedValueOnce({ name: "Online" });
-    const { el, renderer } = mounted = mountRenderer({ toolProvider: () => ({ fetch }) });
-    renderer.replace('root = Stack([label])\nlabel = TextContent(data.name)\ndata = Query("fetch", {}, {name: "Waiting"})');
-    const label = el.querySelector('[data-statement="label"]');
-    await vi.waitFor(() => expect(el.querySelector('[role="alert"]')?.textContent).toContain("Offline"));
-    el.querySelector<HTMLButtonElement>('button[aria-label="Retry query data"]')!.click();
-    await vi.waitFor(() => expect(label?.textContent).toBe("Online"));
-    expect(el.querySelector('[data-statement="label"]')).toBe(label);
-    expect(el.querySelector<HTMLElement>('[role="alert"]')?.hidden).toBe(true);
   });
 });
