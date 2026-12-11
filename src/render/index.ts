@@ -79,7 +79,7 @@ function createNode(host: DomHost, element: ElementNode, library?: Library) {
       for (const [parent, value] of slots) node.slot(parent, value, scope);
     };
   }
-  return new DomNode(host, element, builder);
+  return new DomNode(host, element, builder, builder === custom);
 }
 
 export interface RendererOptions extends Omit<ProgramOptions, "draw"> {

@@ -160,7 +160,8 @@ export class DomNode {
   private readonly cleaners: (() => void)[] = [];
   private events?: Component;
 
-  constructor(readonly host: DomHost, element: ElementNode, private readonly builder: Builder) {
+  constructor(readonly host: DomHost, element: ElementNode, private readonly builder: Builder,
+    private readonly preserveInteractiveState = false) {
     this.el = host.document.createElement("div");
     this.el.classList.add("openui-node");
     this.el.dataset.component = element.typeName;
@@ -171,6 +172,8 @@ export class DomNode {
   get mountedElement() { return this.rendered ? this.el : undefined; }
 
   render(element: ElementNode, scope: Scope) {
+    const restoreInteraction = this.rendered && this.preserveInteractiveState
+      ? snapshotInteractiveDOM(this.el) : undefined;
     const observer = this.rendered ? new MutationObserver(() => {}) : undefined;
     observer?.observe(this.el, {
       subtree: true, childList: true, attributes: true, attributeOldValue: true,
@@ -183,8 +186,10 @@ export class DomNode {
     } catch (error) {
       const changes = observer?.takeRecords();
       observer?.disconnect();
-      if (changes) restoreDOM(changes);
-      else {
+      if (changes) {
+        restoreDOM(changes);
+        restoreInteraction?.();
+      } else {
         this.dispose();
         this.el.replaceChildren();
         this.update = undefined;
@@ -292,6 +297,66 @@ function restoreDOM(changes: MutationRecord[]) {
       for (const child of change.removedNodes) target.insertBefore(child, change.nextSibling);
     }
   }
+}
+
+function eventHandlers(el: Element) {
+  const handlers = new Map<string, unknown>();
+  for (const name in el) {
+    if (!name.startsWith("on")) continue;
+    const handler: unknown = Reflect.get(el, name);
+    if (typeof handler === "function") handlers.set(name, handler);
+  }
+  return handlers;
+}
+
+function snapshotTextControl(el: HTMLInputElement | HTMLTextAreaElement) {
+  const { value, selectionStart, selectionEnd, selectionDirection } = el;
+  return () => {
+    if (el.value !== value) el.value = value;
+    if (selectionStart !== null && selectionEnd !== null &&
+      (el.selectionStart !== selectionStart || el.selectionEnd !== selectionEnd ||
+        el.selectionDirection !== selectionDirection)) {
+      el.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined);
+    }
+  };
+}
+
+function snapshotControl(el: Element, win: Window & typeof globalThis) {
+  if (el instanceof win.HTMLInputElement) {
+    const { checked, indeterminate, files } = el;
+    const restoreText = snapshotTextControl(el);
+    return () => {
+      if (el.type === "file") {
+        if (files && el.files !== files) el.files = files;
+      } else restoreText();
+      if (el.checked !== checked) el.checked = checked;
+      if (el.indeterminate !== indeterminate) el.indeterminate = indeterminate;
+    };
+  }
+  if (el instanceof win.HTMLTextAreaElement) return snapshotTextControl(el);
+  if (el instanceof win.HTMLSelectElement) {
+    const { selectedIndex } = el;
+    if (!el.multiple) return () => { if (el.selectedIndex !== selectedIndex) el.selectedIndex = selectedIndex; };
+    const options = Array.from(el.options, (option) => ({ option, selected: option.selected }));
+    return () => {
+      for (const { option, selected } of options) if (option.selected !== selected) option.selected = selected;
+    };
+  }
+}
+
+function snapshotInteractiveDOM(root: HTMLElement) {
+  const win = root.ownerDocument.defaultView;
+  const snapshots = [root, ...root.querySelectorAll("*")].map((el) => ({
+    el, handlers: eventHandlers(el), restoreControl: win ? snapshotControl(el, win) : undefined,
+  }));
+  return () => {
+    for (const { el, handlers, restoreControl } of snapshots) {
+      const current = eventHandlers(el);
+      for (const name of current.keys()) if (!handlers.has(name)) Reflect.set(el, name, null);
+      for (const [name, handler] of handlers) if (current.get(name) !== handler) Reflect.set(el, name, handler);
+      restoreControl?.();
+    }
+  };
 }
 
 let nextId = 0;

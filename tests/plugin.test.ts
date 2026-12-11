@@ -105,6 +105,74 @@ describe("Obsidian code blocks", () => {
     }
   });
 
+  it("keeps the last working controls and handlers when a widget update throws", async () => {
+    const { plugin } = await loadPlugin();
+    const workingInput = vi.fn();
+    const brokenInput = vi.fn();
+    const brokenClick = vi.fn();
+    plugin.api.registerComponent("FlakyControls", {
+      description: "Interactive controls that can fail to update.",
+      props: z.object({ label: z.string() }),
+      render({ el }, { label }) {
+        const input = el.querySelector<HTMLInputElement>('input[type="text"]') ??
+          el.createEl("input", { attr: { type: "text" } });
+        const check = el.querySelector<HTMLInputElement>('input[type="checkbox"]') ??
+          el.createEl("input", { attr: { type: "checkbox" } });
+        const select = el.querySelector("select") ?? el.createEl("select");
+        if (!select.options.length) {
+          select.createEl("option", { text: "First" });
+          select.createEl("option", { text: "Second" });
+        }
+        input.value = label;
+        input.oninput = label === "broken" ? brokenInput : workingInput;
+        if (label === "broken") {
+          input.onclick = brokenClick;
+          check.checked = false;
+          check.indeterminate = false;
+          select.selectedIndex = 0;
+          throw new Error("Widget update failed");
+        }
+        check.checked = true;
+        check.indeterminate = true;
+        select.selectedIndex = 1;
+      },
+    });
+    const el = container();
+    const owner = new Component();
+    owner.load();
+    disposables.push(() => owner.unload());
+    const renderer = plugin.createRenderer(el, owner as never, "Errors.md");
+    const render = (label: string) => renderer.replace(
+      `root = Stack([TextContent("Before"), widget, TextContent("After")])\nwidget = FlakyControls("${label}")`,
+    );
+    render("Working");
+    const input = el.querySelector<HTMLInputElement>('input[type="text"]')!;
+    const check = el.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const select = el.querySelector("select")!;
+    input.focus();
+    input.setSelectionRange(1, 4, "backward");
+    render("broken");
+
+    expect(el.querySelector('input[type="text"]')).toBe(input);
+    expect(input.value).toBe("Working");
+    expect(document.activeElement).toBe(input);
+    expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([1, 4, "backward"]);
+    expect(check.checked).toBe(true);
+    expect(check.indeterminate).toBe(true);
+    expect(select.selectedIndex).toBe(1);
+    expect(el.querySelector(".openui-content")?.textContent).toContain("BeforeFirstSecondAfter");
+    expect(el.querySelector("details")?.textContent).toContain("Widget update failed");
+    input.click();
+    enter(input, "Still interactive");
+    expect(workingInput).toHaveBeenCalledOnce();
+    expect(brokenInput).not.toHaveBeenCalled();
+    expect(brokenClick).not.toHaveBeenCalled();
+
+    render("Recovered");
+    expect(input.value).toBe("Recovered");
+    expect(el.querySelector("details")?.hidden).toBe(true);
+  });
+
   it("persists state per note and section across a plugin reload and resets only the active note", async () => {
     const first = await loadPlugin();
     const path = "Reports/One.md";
