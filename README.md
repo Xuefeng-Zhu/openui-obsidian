@@ -15,7 +15,7 @@ Copy `main.js`, `manifest.json`, and `styles.css` into `<vault>/.obsidian/plugin
 
 ## Use in a note
 
-Paste this fenced block into a note and open Reading view.
+Paste this fenced block into a note and open Reading view or Live Preview.
 
 ````markdown
 ```openui
@@ -27,6 +27,15 @@ controls = Buttons([Button("Add one", @Set($count, $count + 1)), Button("Reset",
 ````
 
 Changes to `$state` are saved per block. Run **OpenUI: Reset OpenUI state in current note** from the command palette to restore the note's block defaults. If a block has diagnostics, expand its **OpenUI diagnostic** summary beneath the rendered content.
+
+### Edit a rendered block
+
+Place your cursor inside an existing `openui` fence in the note editor.
+
+- **OpenUI: Apply patch to OpenUI block** accepts OpenUI §7 statements. Use `total = TextContent("Updated total")` to replace the named statement in the example above.
+- **OpenUI: Edit OpenUI block with a prompt** sends the current program and your requested change to the configured provider. The block stays live while OpenUI buffers the patch, then applies the completed edit in one undo step.
+
+Use **OpenUI: Cancel stream into note** to discard a pending generated patch. Changing its target fence in the editor also cancels it.
 
 ## Generate OpenUI
 
@@ -55,7 +64,7 @@ Click an `@ToAssistant` action in a note or chat answer to send a follow-up. The
 
 The mutation tools are `create_note(path, content)`, `append_to_note(path, text)`, `set_frontmatter(path, key, value)` and `toggle_task(path, line)`. Paths are vault-relative Markdown paths with a `.md` extension. The parent folder must already exist when creating a note.
 
-**Confirm before vault writes** is on by default. The dialog shows the operation and target path. Choose **Confirm write** to proceed or **Cancel** to skip the write. If the note at that path is replaced while the dialog is open, OpenUI reports an error. Vault tools run locally, and rendered queries refresh after vault or metadata changes.
+**Confirm before vault writes** is on by default. The dialog shows the operation and target path. Choose **Confirm write** to proceed or **Cancel** to skip the write. If the note at that path is replaced while the dialog is open, OpenUI reports an error. Vault tools run locally. Queries refresh when their inputs or vault data change and keep the previous result visible during a refresh. If a query or mutation fails, use its inline **Retry** button.
 
 In a program, use `Query("list_tasks", {status: "open"}, [])` to read data. Declare a write with `Mutation("create_note", {path: $path, content: $body})` and use `@Run` in a button to run it.
 
@@ -140,10 +149,14 @@ hello = Button("Show greeting", @ShowGreeting(greeting.message))
 ```sh
 npm run typecheck
 npm test
+npx playwright install --only-shell chromium
+npm run test:browser
 npm run build
-npm run smoke:live
+node scripts/verify-release.mjs
 ```
 
-The live smoke test reads `NEBIUS_API_KEY` from the environment and skips when it is absent. Set `NEBIUS_MODEL` to override the default model. The test sends a small prompt to Nebius and checks the streamed OpenUI parse against a batch parse. Keep keys out of source control.
+Run `npm run smoke:live` to check streaming and batch parser parity against Nebius. It reads `NEBIUS_API_KEY` from the environment and skips when it is absent. Set `NEBIUS_MODEL` to override the default model. If the environment routes HTTPS through a proxy, run `NODE_USE_ENV_PROXY=1 npm run smoke:live`.
 
-See [NOTES.md](NOTES.md) for verification results and [PLAN.md](PLAN.md) for the next phases.
+CI runs the DOM and Chromium suites and uploads `main.js`. The release workflow checks version tags and creates a draft with `main.js`, `manifest.json`, and `styles.css`.
+
+See the [Phase 3 verification results](NOTES.md) and the [renderer gap review](GAP_REVIEW.md).
