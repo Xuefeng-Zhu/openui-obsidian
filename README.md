@@ -38,7 +38,9 @@ The transport uses `fetch()` and its response stream on desktop and mobile. Obsi
 
 You can adjust temperature, max tokens and render throttle in the settings tab. The default throttle is 80 ms. Set it to 0 for immediate updates. **Persist state** is on by default. Turning it off skips loading and saving a block's state while it is off.
 
-Each request includes a Lang Core system prompt generated from the active library. Run **OpenUI: Show system prompt** to inspect or copy it. Clicking an `@ToAssistant` action sends its message together with the block source, path, current state and form values to the configured provider. Vault queries and mutations run locally when the UI renders or the user acts.
+Each request includes a Lang Core system prompt generated from the active library. Run **OpenUI: Show system prompt** to inspect or copy it. The view updates when a plugin registers or removes a component, action or tool.
+
+Click an `@ToAssistant` action in a note or chat answer to send a follow-up. The action sends its message, the block source, source note path, current state and form values to the configured provider. Chat follow-ups include the conversation history, including partial answers kept with **Stop**. A note action opens the chat pane if needed.
 
 ## Vault tools
 
@@ -51,7 +53,9 @@ Each request includes a Lang Core system prompt generated from the active librar
 | `recent_notes(limit?)` | Recently modified Markdown notes. |
 | `list_tags()` | Inline and frontmatter tags with per-note counts. |
 
-The mutation tools are `create_note(path, content)`, `append_to_note(path, text)`, `set_frontmatter(path, key, value)` and `toggle_task(path, line)`. Paths are vault-relative Markdown paths with a `.md` extension. The parent folder must already exist when creating a note. **Confirm before vault writes** is on by default. Query results refresh after vault or metadata changes.
+The mutation tools are `create_note(path, content)`, `append_to_note(path, text)`, `set_frontmatter(path, key, value)` and `toggle_task(path, line)`. Paths are vault-relative Markdown paths with a `.md` extension. The parent folder must already exist when creating a note.
+
+**Confirm before vault writes** is on by default. The dialog shows the operation and target path. Choose **Confirm write** to proceed or **Cancel** to skip the write. If the note at that path is replaced while the dialog is open, OpenUI reports an error. Vault tools run locally, and rendered queries refresh after vault or metadata changes.
 
 In a program, use `Query("list_tasks", {status: "open"}, [])` to read data. Declare a write with `Mutation("create_note", {path: $path, content: $body})` and use `@Run` in a button to run it.
 
@@ -71,52 +75,65 @@ The IDs, source programs and chunk timing are in [examples](examples).
 
 ## Plugin API
 
-Once OpenUI is loaded, its instance exposes `app.plugins.plugins.openui.api`. Components and actions join the active parser library and system prompt. Tool definitions join the registry used by `Query` and `Mutation` and appear in the prompt with their input schema. Each registration returns a disposer. Call it when your plugin unloads.
+Once OpenUI is loaded, its instance exposes `app.plugins.plugins.openui.api`. Components and actions join the active parser library and system prompt. Tool definitions join the registry used by `Query` and `Mutation` and appear in the prompt with their input schema. Each registration returns an idempotent disposer that removes the entry from the active library and prompt. The source exports the `OpenUIApi` TypeScript type.
 
-```ts
-import { Notice } from "obsidian";
+This example uses Zod v4 and registers each disposer with the consuming plugin's lifecycle.
+
+```js
+import { Notice, Plugin } from "obsidian";
 import { z } from "zod/v4";
 
-const api = app.plugins.plugins.openui.api;
-const dispose = [
-  api.registerComponent("GreetingCard", {
-    props: z.object({ heading: z.string(), children: z.array(z.unknown()) }),
-    description: "A heading followed by child components. Use inside Stack.",
-    render(ctx, props, children) {
-      const heading = ctx.el.querySelector("h3") ?? ctx.el.createEl("h3");
-      heading.setText(props.heading ?? "");
-      const body = ctx.el.querySelector("section") ?? ctx.el.createEl("section");
-      children(body);
-    },
-  }),
-  api.registerAction("ShowGreeting", ({ params }) => {
-    new Notice(String(params.message));
-  }, {
-    schema: z.object({ message: z.string() }),
-    description: "Display the message in an Obsidian notice.",
-  }),
-  api.registerTool("example_greeting", {
-    schema: z.object({ name: z.string() }),
-    output: z.object({ message: z.string() }),
-    description: "Build a greeting for a name.",
-    kind: "query",
-    run({ name }) {
-      return { message: "Hello, " + name };
-    },
-  }),
-];
+export default class GreetingPlugin extends Plugin {
+  onload() {
+    const api = this.app.plugins.plugins.openui?.api;
+    if (!api) return;
 
-// Register cleanup with the consuming plugin.
-this.register(() => dispose.reverse().forEach((unregister) => unregister()));
+    this.register(api.registerComponent("GreetingCard", {
+      props: z.object({ heading: z.string(), children: z.array(z.unknown()) }),
+      description: "A heading followed by child components. Use inside Stack.",
+      render(ctx, props, children) {
+        const heading = ctx.el.querySelector("h3") ?? ctx.el.createEl("h3");
+        heading.setText(props.heading ?? "");
+        const body = ctx.el.querySelector("section") ?? ctx.el.createEl("section");
+        children(body);
+      },
+    }));
+
+    this.register(api.registerAction("ShowGreeting", ({ params }) => {
+      new Notice(String(params.message));
+    }, {
+      schema: z.object({ message: z.string() }),
+      description: "Display the message in an Obsidian notice.",
+    }));
+
+    this.register(api.registerTool("example_greeting", {
+      schema: z.object({ name: z.string() }),
+      output: z.object({ message: z.string() }),
+      description: "Build a greeting for a name.",
+      kind: "query",
+      run({ name }) {
+        return { message: "Hello, " + name };
+      },
+    }));
+  }
+}
 ```
 
-The component render callback receives a retained DOM element. Reuse its child elements across updates and call `children(container, value?)` to reconcile an OpenUI slot. The default slot value is `props.children`. During streaming, props can still be arriving. Action handlers receive the Lang Core event and a context with the Obsidian app, source path and state. A tool's Zod v4 schema validates its arguments before `run` executes. Use `kind: "mutation"` for side effects and implement any confirmations your extension needs.
+The component render callback receives a retained DOM element. Reuse its child elements across updates and call `children(container, value?)` to reconcile an OpenUI slot. The default slot value is `props.children`. During streaming, props can still be arriving.
 
+Action handlers receive the Lang Core event and a context with the Obsidian app, source path and state. The optional third argument describes the action and defines its positional parameters in Zod schema order.
+
+A tool's Zod v4 `schema` validates its arguments before `run` executes. The optional `output` schema describes the result in the prompt. Use `kind: "query"` for reads and `kind: "mutation"` for side effects. Extension mutations handle their own confirmation prompts.
+
+With both plugins enabled, add this block to a note to try the registrations.
+
+````markdown
 ```openui
 root = Stack([GreetingCard(greeting.message, [hello])])
 greeting = Query("example_greeting", {name: "Obsidian"}, {message: ""})
 hello = Button("Show greeting", @ShowGreeting(greeting.message))
 ```
+````
 
 ## Development
 
