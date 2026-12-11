@@ -7,6 +7,7 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --pool=forks --no-file-parallelism",
+    "test:browser": "node --test tests/browser/render.mjs",
     "smoke:live": "node scripts/live-smoke.mjs"
   },
   "dependencies": {
@@ -19,6 +20,7 @@
     "esbuild": "0.28.2",
     "jsdom": "26.1.0",
     "obsidian": "1.5.7",
+    "playwright": "1.65.1",
     "typescript": "~5.9.0",
     "vitest": "4.1.12"
   },

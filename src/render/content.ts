@@ -6,7 +6,6 @@ import {
   array, attr, domId, elements, enumValue, iconName, KeyedList, record, setDialogOpen, setText, text, webUrl,
   type Builder, type DomNode, type Props, type Scope,
 } from "./dom";
-import { carousel } from "./layout";
 
 export const markdown: Builder = (node) => {
   const body = node.el.createDiv("openui-markdown");
@@ -454,9 +453,8 @@ function cardAction(action: unknown, props: Props, index: number) {
 }
 
 export const cardBlock: Builder = (node) => {
-  const grid = node.el.createDiv("openui-card-grid");
-  const scroller = node.el.createDiv("openui-card-carousel");
-  const makeCarousel = carousel(node, scroller);
+  const track = node.el.createDiv();
+  const maxColumns = ["SnippetCardBlock", "CompositeCardBlock"].includes(node.el.dataset.component!) ? 2 : 3;
   return (props, parent) => {
     const cardActions = new Map<Props, ReturnType<typeof cardAction>>();
     const items = elements(props.items).map((item, index) => {
@@ -466,22 +464,22 @@ export const cardBlock: Builder = (node) => {
       return { ...item, props: viewProps };
     });
     const scrolling = props.layout === "carousel";
-    grid.hidden = scrolling;
-    scroller.hidden = !scrolling;
+    track.classList.toggle("openui-card-grid", !scrolling);
+    track.classList.toggle("openui-card-carousel", scrolling);
+    attr(track, "data-columns", String(Math.min(maxColumns, items.length)));
+    attr(track, "data-responsive", String(props.responsive !== false));
+    attr(track, "tabindex", scrolling && items.length > 1 ? "0" : null);
+    attr(track, "role", scrolling && items.length > 1 ? "region" : null);
+    attr(track, "aria-label", scrolling && items.length > 1 ? "Scrollable cards" : null);
     const gap = props.gap;
     const spacing = enumValue(gap, ["none", "xs", "s", "m", "l", "xl", "2xl"], "");
     const length = typeof gap === "number" ? Math.max(0, gap) + "px" : spacing ? "" : text(gap);
-    for (const element of [grid, scroller]) {
-      attr(element, "data-responsive", String(props.responsive !== false));
-      attr(element, "data-gap", spacing || null);
-      if (element.style.gap !== length) {
-        element.style.removeProperty("gap");
-        if (length) element.style.gap = length;
-      }
+    attr(track, "data-gap", spacing || null);
+    if (track.style.gap !== length) {
+      track.style.removeProperty("gap");
+      if (length) track.style.gap = length;
     }
-    const scope = { ...parent, cardActions };
-    node.slot(grid, scrolling ? [] : items, scope);
-    makeCarousel(scrolling ? items : [], scope);
+    node.slot(track, items, { ...parent, cardActions });
   };
 };
 

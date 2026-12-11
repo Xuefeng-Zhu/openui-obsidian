@@ -97,7 +97,7 @@ class Field implements FieldValidation {
     return this.value;
   }
 
-  connect(controls: HTMLElement[], labels?: string[]) {
+  connect(controls: HTMLElement[], labels?: string[], groupLabel = this.name) {
     this.controls = controls;
     const target = this.group ? this.container : controls[0];
     if (!target) return;
@@ -106,9 +106,9 @@ class Field implements FieldValidation {
       if (this.label) this.label.controlId = this.id;
     }
     attr(target, "aria-labelledby", this.label?.id ?? null);
-    attr(target, "aria-label", this.label ? null : this.name);
+    attr(target, "aria-label", this.label ? null : groupLabel);
     if (labels) controls.forEach((control, index) => {
-      attr(control, "aria-label", [this.label?.text || this.name, labels[index]].filter(Boolean).join(" "));
+      attr(control, "aria-label", [this.label?.text || groupLabel, labels[index]].filter(Boolean).join(" "));
       if (control === target) attr(control, "aria-labelledby", null);
     });
     this.syncAria();
@@ -131,8 +131,9 @@ class Field implements FieldValidation {
   }
 
   private syncAria() {
-    const description = [this.label?.hintId, this.currentError && this.errorEl.id].filter(Boolean).join(" ");
     for (const control of this.controls) {
+      const description = [control.dataset.description, this.label?.hintId, this.currentError && this.errorEl.id]
+        .filter(Boolean).join(" ");
       attr(control, "aria-invalid", this.currentError ? "true" : null);
       attr(control, "aria-describedby", description || null);
       attr(control, "aria-required", this.rules.some((rule) => rule.type === "required") ? "true" : null);
@@ -209,10 +210,10 @@ export const datePicker: Builder = (node) => {
     const value = field.configure(props, scope);
     range = props.mode === "range";
     to.inputEl.hidden = !range;
-    attr(to.inputEl, "min", range && from.getValue() ? from.getValue() : null);
     setInputValue(from.inputEl, dateValue(range ? record(value).from : value));
     setInputValue(to.inputEl, dateValue(record(value).to));
-    field.connect(range ? [from.inputEl, to.inputEl] : [from.inputEl], range ? ["Start", "End"] : undefined);
+    attr(to.inputEl, "min", range && from.getValue() ? from.getValue() : null);
+    field.connect(range ? [from.inputEl, to.inputEl] : [from.inputEl], range ? ["Start", "End"] : [""]);
   };
 };
 
@@ -253,10 +254,11 @@ export const slider: Builder = (node) => {
     const value = field.configure(props, scope, props.defaultValue);
     values = array(value).map((item) => Math.min(max, Math.max(min, number(item, min))));
     if (!values.length) values.push(min);
-    setText(label, props.label ?? props.name);
+    const caption = text(props.label) || text(props.name);
+    setText(label, caption);
     controls.length = 0;
     sliders.update(values.map((value, index) => ({ index, value })));
-    field.connect(controls, values.map((_, index) => [text(props.label), values.length > 1 ? String(index + 1) : ""].filter(Boolean).join(" ")));
+    field.connect(controls, values.map((_, index) => values.length > 1 ? String(index + 1) : ""), caption);
   };
 };
 
@@ -304,7 +306,7 @@ export const choiceGroup: Builder = (node) => {
           setText(label, item.label ?? key);
           setText(description, item.description);
           description.hidden = !text(item.description);
-          attr(control, "aria-details", description.hidden ? null : description.id);
+          attr(control, "data-description", description.hidden ? null : description.id);
           const checked = radio ? current === key : aggregate[key] === true;
           if (input) input.checked = checked;
           else toggle?.setValue(checked);

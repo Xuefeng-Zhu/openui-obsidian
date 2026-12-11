@@ -81,7 +81,7 @@ const examples = {
   MetricIndicatorWithStrikethrough: ['MetricIndicatorWithStrikethrough("42", "Orders", "40")', "del", "40"],
   SnippetCardBlock: ['SnippetCardBlock([SnippetCardItem("a", IconText(Icon("star"), null, null, "Title"))])', ".openui-card-grid article"],
   SnippetCardItem: ['SnippetCardItem("a", IconText(Icon("star"), null, null, "Title"), BoldText("text", "Right"))', "article .openui-card-footer", "Right"],
-  OverviewCardBlock: ['OverviewCardBlock([OverviewCardItem("a", Text("text", "Title"))], "carousel")', ".openui-card-carousel section:not([hidden]) article"],
+  OverviewCardBlock: ['OverviewCardBlock([OverviewCardItem("a", Text("text", "Title"))], "carousel")', ".openui-card-carousel article"],
   OverviewCardItem: ['OverviewCardItem("a", Text("text", "Title"), MetricIndicatorInline("42"))', "article .openui-card-footer strong", "42"],
   ContextCardBlock: ['ContextCardBlock([ContextCardItem("a", "Title", "Details")])', ".openui-card-grid article"],
   ContextCardItem: ['ContextCardItem("a", "Title", "Details", "gray")', 'article[data-variant="sunk"] .openui-card-body', "Details"],
@@ -193,6 +193,42 @@ context = ContextCardBlock([ContextCardItem("south", "South", "Region details")]
       details.open = true;
       details.dispatchEvent(new Event("toggle"));
       expect([...details.querySelectorAll("tr")].map((row) => row.textContent)).toEqual(["CategoryOrders", "Mon2", "Tue4"]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("keeps card nodes when a shared layout changes from a grid to a scrollable carousel", () => {
+    const { el, renderer, dispose } = mountRenderer();
+    const source = `root = Stack([results])
+results = OverviewCardBlock([OverviewCardItem("a", Text("text", "First")),
+  OverviewCardItem("b", Text("text", "Second"))], "grid", true, null, "l")`;
+    try {
+      renderer.replace(source);
+      const first = el.querySelector('[data-item-id="a"]');
+      expect(first).not.toBeNull();
+      renderer.replace(source.replace('"grid"', '"carousel"'));
+      const track = el.querySelector('.openui-card-carousel[role="region"]')!;
+      expect(track.getAttribute("data-gap")).toBe("l");
+      expect(track.getAttribute("tabindex")).toBe("0");
+      expect(track.querySelector('[data-item-id="a"]')).toBe(first);
+      expect(track.querySelectorAll("article")).toHaveLength(2);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("names individual date and slider controls and associates choice descriptions", () => {
+    const { el, renderer, dispose } = mountRenderer();
+    try {
+      renderer.replace(`root = Stack([DatePicker("arrival"), Slider("qty", "discrete", 0, 10, 1, [2, 4], "Quantity"),
+        FormControl("Options", CheckBoxGroup("options", [CheckBoxItem("One", "Explanation", "one")]), "Choose one")])`);
+      expect(el.querySelector('input[type="date"]')?.getAttribute("aria-label")).toBe("arrival");
+      expect([...el.querySelectorAll('input[type="range"]')].map((input) => input.getAttribute("aria-label")))
+        .toEqual(["Quantity 1", "Quantity 2"]);
+      const checkbox = el.querySelector('input[type="checkbox"]')!;
+      const descriptions = checkbox.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent);
+      expect(descriptions).toEqual(["Explanation", "Choose one"]);
     } finally {
       dispose();
     }
