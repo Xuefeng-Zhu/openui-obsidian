@@ -1,7 +1,7 @@
-import { ACTION_STEPS, createParser, createStreamingParser, type Library } from "@openuidev/lang-core";
+import { ACTION_STEPS, createParser, createStreamingParser, evaluate, type Library } from "@openuidev/lang-core";
 import {
   createRendererRuntime,
-  type RendererOptions, type RendererRuntime, type RendererTree, type RendererView,
+  type RendererOptions, type RendererRuntime, type RendererTree, type RendererView, type TriggerAction,
 } from "@openuidev/lang-core/runtime";
 import { defaultLibrary } from "./library";
 import { createToolAdapter, type DispatchTool } from "./tool-adapter";
@@ -36,6 +36,11 @@ export class ProgramSession {
   private runtime: RendererRuntime;
   private unsubscribe: () => void;
   private frame?: ProgramFrame;
+  private rawFrame?: ProgramFrame;
+  private blocked = false;
+  private revision = 0;
+  private lifetime = 0;
+  private readonly waitingTools = new Set<(cancel: boolean) => void>();
   private source = "";
   private streaming = false;
   private queued = false;
@@ -53,6 +58,7 @@ export class ProgramSession {
   }
 
   replace(source: string, streaming = false) {
+    if (this.source !== source || this.streaming !== streaming) this.revision++;
     this.source = source;
     this.streaming = streaming;
     this.render();
@@ -73,17 +79,17 @@ export class ProgramSession {
     this.restart();
   }
 
-  invalidateQueries() {
-    if (!this.streaming) this.frame?.view.queryManager.invalidate();
+  invalidateQueries(statementIds?: string[]) {
+    if (!this.blocked) this.frame?.view.queryManager.invalidate(statementIds);
   }
 
   retryQueries() {
-    if (!this.streaming) this.runtime.retry();
+    if (!this.blocked) this.runtime.retry();
   }
 
   retryMutation(statementId: string) {
     const view = this.frame?.view;
-    if (this.streaming || !view || view.queryManager.getMutationResult(statementId)?.status !== "error") return;
+    if (this.blocked || !view || view.queryManager.getMutationResult(statementId)?.status !== "error") return;
     return view.triggerAction("", undefined, {
       steps: [{ type: ACTION_STEPS.Run, refType: "mutation", statementId }],
     });
@@ -113,7 +119,7 @@ export class ProgramSession {
     return createRendererRuntime({
       library: this.options.library ?? defaultLibrary,
       initialState: () => this.initialState?.(),
-      toolProvider: tools?.provider ?? this.options.toolProvider,
+      toolProvider: () => this.guardProvider(tools?.provider() ?? this.options.toolProvider?.()),
       callbacks: () => {
         const callbacks = this.options.callbacks?.() ?? {};
         const { onError } = callbacks;
@@ -123,11 +129,63 @@ export class ProgramSession {
   }
 
   private release() {
+    this.lifetime++;
     this.unsubscribe();
     this.runtime.unmount();
     this.frame?.view.store.dispose();
+    for (const finish of this.waitingTools) finish(true);
+    this.revision++;
+    this.rawFrame = undefined;
     this.frame = undefined;
     this.mounted = false;
+  }
+
+  private guardProvider(provider: ReturnType<NonNullable<ProgramOptions["toolProvider"]>>) {
+    if (!provider) return provider;
+    return new Proxy(provider, {
+      get: (target, key) => {
+        const handler: unknown = Reflect.get(target, key);
+        if (typeof handler !== "function") return handler;
+        return (...args: unknown[]) => this.startTool(() => Reflect.apply(handler, target, args));
+      },
+    });
+  }
+
+  private async startTool(run: () => unknown, lifetime = this.lifetime): Promise<unknown> {
+    if (this.disposed || lifetime !== this.lifetime) throw new Error("The OpenUI tool request was cancelled.");
+    if (this.blocked || this.streaming) {
+      await new Promise<void>((resolve, reject) => {
+        const finish = (cancel: boolean) => {
+          this.waitingTools.delete(finish);
+          if (cancel) reject(new Error("The OpenUI tool request was cancelled."));
+          else resolve();
+        };
+        this.waitingTools.add(finish);
+      });
+      return this.startTool(run, lifetime);
+    }
+    return run();
+  }
+
+  private gateActions(view: RendererView): TriggerAction {
+    return async (label, form, action) => {
+      const revision = this.revision;
+      const allowed = () => this.revision === revision && !this.blocked && !this.streaming &&
+        this.frame?.view.store === view.store;
+      if (!allowed()) return;
+      if (!action || !("steps" in action)) return view.triggerAction(label, form, action);
+
+      // A replacement invalidates the rest of a running plan, even if it settles
+      // before an already-started mutation finishes.
+      for (const step of action.steps) {
+        if (!allowed()) return;
+        if (step.type === ACTION_STEPS.Run && step.refType === "mutation") {
+          const mutation = this.parseResult?.mutationStatements.find(({ statementId }) => statementId === step.statementId);
+          const args = mutation?.argsAST ? evaluate(mutation.argsAST, view.evaluationContext) : undefined;
+          if (!await view.queryManager.fireMutation(step.statementId, args && typeof args === "object" ? { ...args } : {})) return;
+        } else await view.triggerAction(label, form, { steps: [step] });
+      }
+    };
   }
 
   private schedule() {
@@ -168,6 +226,7 @@ export class ProgramSession {
     if (this.disposed) return;
     this.queued = false;
     const { view } = this.runtime.render(this.source, this.streaming);
+    this.blocked = view.isStreaming;
     this.tools?.attach(view.queryManager);
     this.updatePolling(view);
     if (this.mounted) this.runtime.commit();
@@ -177,8 +236,10 @@ export class ProgramSession {
     }
     // Initialization and query registration can change the frame during commit.
     const current = this.runtime.render(this.source, this.streaming);
-    if (this.frame === current) return;
-    this.frame = current;
-    this.options.draw(current);
+    if (!this.blocked) for (const finish of this.waitingTools) finish(false);
+    if (this.rawFrame === current) return;
+    this.rawFrame = current;
+    this.frame = { ...current, view: { ...current.view, triggerAction: this.gateActions(current.view) } };
+    this.options.draw(this.frame);
   }
 }

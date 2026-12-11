@@ -2,6 +2,55 @@ import { describe, expect, it, vi } from "vitest";
 import { flush, mountRenderer } from "./render-helper";
 
 describe("Tool failures and retry", () => {
+  it.each(["mutation", "query"])("cancels the later %s in a plan when streaming restarts", async (kind) => {
+    let release!: (value: string) => void;
+    const first = vi.fn(() => new Promise<string>((resolve) => { release = resolve; }));
+    const second = vi.fn().mockResolvedValue("second");
+    const { renderer, el, dispose } = mountRenderer({ toolProvider: () => ({ first, second }) });
+    try {
+      renderer.replace('root = Stack([Button("Run", Action([@Run(first), @Run(second)]))])' +
+        '\nfirst = Mutation("first", {})\nsecond = ' + (kind === "mutation" ? 'Mutation("second", {})' : 'Query("second", {}, "")'));
+      if (kind === "query") await vi.waitFor(() => expect(second).toHaveBeenCalledOnce());
+      second.mockClear();
+      el.querySelector("button")!.click();
+      expect(first).toHaveBeenCalledOnce();
+      renderer.push("\n");
+      release("first");
+      await flush();
+      expect(second).not.toHaveBeenCalled();
+      renderer.end();
+      await flush();
+      expect(second).not.toHaveBeenCalled();
+
+      el.querySelector("button")!.click();
+      release("first again");
+      await vi.waitFor(() => expect(second).toHaveBeenCalledOnce());
+    } finally {
+      dispose();
+    }
+  });
+
+  it("delays a dependent query until an in-flight read finishes and the stream settles", async () => {
+    let release!: (value: { id: string }) => void;
+    const lookup = vi.fn(() => new Promise<{ id: string }>((resolve) => { release = resolve; }));
+    const detail = vi.fn().mockResolvedValue("Done");
+    const { renderer, el, dispose } = mountRenderer({ toolProvider: () => ({ lookup, detail }) });
+    try {
+      renderer.replace('root = Stack([TextContent(result)])\n' +
+        'first = Query("lookup", {}, null)\nresult = Query("detail", {id: first.id}, "Waiting")');
+      expect(lookup).toHaveBeenCalledOnce();
+      renderer.push("\n");
+      release({ id: "123" });
+      await flush();
+      expect(detail).not.toHaveBeenCalled();
+      renderer.end();
+      await vi.waitFor(() => expect(el.textContent).toContain("Done"));
+      expect(detail).toHaveBeenCalledExactlyOnceWith({ id: "123" });
+    } finally {
+      dispose();
+    }
+  });
+
   it("pauses settled polling while streaming and resumes with cached data", async () => {
     vi.useFakeTimers();
     const lookup = vi.fn().mockResolvedValue("Cached");

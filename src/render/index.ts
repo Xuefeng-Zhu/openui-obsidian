@@ -146,7 +146,7 @@ export class OpenUIRenderer {
       let current: OpenUIError;
       retry.onClick(() => {
         if (current.source === "mutation" && current.statementId) void this.session.retryMutation(current.statementId);
-        else if (current.statementId) this.frame?.view.queryManager.invalidate([current.statementId]);
+        else if (current.statementId) this.session.invalidateQueries([current.statementId]);
         else this.session.retryQueries();
       });
       return { el, update: (error) => {
