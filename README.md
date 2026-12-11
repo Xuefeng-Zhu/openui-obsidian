@@ -2,6 +2,10 @@
 
 Render interactive [OpenUI Lang](https://github.com/thesysdev/openui) blocks inside Obsidian notes. The plugin uses native controls, Obsidian theme variables, and the official Lang Core parser and runtime.
 
+![Obsidian Reading view with an interactive OpenUI task dashboard](docs/screenshots/reading-view.png)
+
+See the [reading list in Live Preview](docs/screenshots/live-preview.png), [chat mid-stream](docs/screenshots/live-chat.png), [form validation](docs/screenshots/form-validation.png), [query error and Retry](docs/screenshots/query-retry.png), and [dark theme](docs/screenshots/dark-theme.png). The captures use Obsidian 1.15.1 on ARM64.
+
 ## Install from source
 
 Use Node.js 22 and npm to build the plugin.
@@ -13,7 +17,7 @@ npm run build
 
 Copy `main.js`, `manifest.json`, and `styles.css` into `<vault>/.obsidian/plugins/openui/`. Reload Obsidian and enable **OpenUI** in **Settings → Community plugins**.
 
-## Use in a note
+## Quickstart
 
 Paste this fenced block into a note and open Reading view or Live Preview.
 
@@ -40,7 +44,7 @@ Use **OpenUI: Cancel stream into note** to discard a pending generated patch. Ch
 ## Generate OpenUI
 
 1. Open **Settings → OpenUI**. Set the provider's base URL, API key and model. The defaults target Nebius Token Factory at `https://api.tokenfactory.nebius.com/v1` with `Qwen/Qwen3-30B-A3B-Instruct-2507`. The password field saves the key in this vault's OpenUI plugin data.
-2. Use the ribbon button or **OpenUI: Open chat**. Enter a prompt and choose **Send** or press Ctrl+Enter or Cmd+Enter. Use **Stop** to keep the partial response, **Copy source** for the OpenUI program or **Insert into note** to add it at the cursor of the active or most recent Markdown editor.
+2. Use the ribbon button or **OpenUI: Open chat**. Enter a prompt and choose **Send** or press Ctrl+Enter or Cmd+Enter. Use **Stop** to keep the partial response, **Copy source** for the OpenUI program or **Insert into note** to add it at the cursor. Keep the target note in Live Preview or Source mode when inserting.
 3. To generate into a note directly, place the cursor in an editing view and run **OpenUI: Ask into current note**. The plugin inserts a closed fence, updates it in batches and renders it in Live Preview or Reading view. **OpenUI: Cancel stream into note** keeps the partial block. An intact generated block is one CodeMirror undo step.
 
 The transport uses `fetch()` and its response stream on desktop and mobile. Obsidian's `requestUrl()` exposes a buffered response, so it cannot render incoming tokens. The configured endpoint must allow CORS requests from Obsidian. [Obsidian requestUrl API](https://docs.obsidian.md/Reference/TypeScript%20API/requestUrl)
@@ -156,6 +160,8 @@ node scripts/verify-release.mjs
 ```
 
 Run `npm run smoke:live` to check streaming and batch parser parity against Nebius. It reads `NEBIUS_API_KEY` from the environment and skips when it is absent. Set `NEBIUS_MODEL` to override the default model. If the environment routes HTTPS through a proxy, run `NODE_USE_ENV_PROXY=1 npm run smoke:live`.
+
+For desktop testing on a VM with an authenticated HTTPS proxy, run `NODE_USE_ENV_PROXY=1 node scripts/dev-relay.mjs` with `NEBIUS_API_KEY` in the relay process environment. Set OpenUI's base URL to `http://127.0.0.1:8787/v1` and leave the vault's API key field blank. The [desktop capture instructions](NOTES.md#reproduce-the-desktop-capture) cover the sample vault, screenshots and narrated demo.
 
 CI runs the DOM and Chromium suites and uploads `main.js`. The release workflow checks version tags and creates a draft with `main.js`, `manifest.json`, and `styles.css`.
 
