@@ -178,7 +178,7 @@ test("operates native keyboard controls, announces updates and honors reduced mo
     assert.equal(await page.locator("#unrelated").evaluate((el) => getComputedStyle(el).transitionDuration), "1s");
     assert.equal(await page.locator("#unrelated button").evaluate((el) => getComputedStyle(el).textDecorationLine), "none");
     await page.evaluate(() => globalThis.openUI.replace(`root = Stack([Button("Show details", @Set($open, true)), dialog,
-      BarChart(["Mon", "Tue"], [Series("Orders", [2, 4])])])
+      BarChart(["Mon", "Tue"], [Series("Orders", [2, 4])], null, null, null, 142)])
     $open = false
     dialog = Modal("Details", $open, [TextContent("Dialog body")])`));
     const opener = page.getByRole("button", { name: "Show details" });
@@ -190,6 +190,7 @@ test("operates native keyboard controls, announces updates and honors reduced mo
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await opener.evaluate((el) => el === document.activeElement), true);
     const chart = page.getByText("Chart data");
+    assert.equal(Math.round((await page.getByRole("img", { name: /^Bar Chart/ }).boundingBox()).height), 142);
     await chart.press("Enter");
     const data = page.getByRole("table");
     await data.getByRole("row").last().waitFor();

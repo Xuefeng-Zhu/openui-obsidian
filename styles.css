@@ -227,7 +227,7 @@
   align-items: center;
   padding-block: var(--size-4-1);
 }
-.openui-choice-cards { display: flex; flex-wrap: wrap; gap: var(--size-4-2); }
+.openui-choice-cards, .openui-chips { display: flex; flex-wrap: wrap; gap: var(--size-4-2); }
 .openui-choice-cards button {
   display: flex;
   flex-direction: column;
@@ -237,7 +237,13 @@
   height: auto;
   padding: var(--size-4-2);
 }
-.openui-choice-cards button[aria-pressed="true"] { text-decoration: underline; }
+:is(.openui-choice-cards, .openui-chips) button[aria-pressed="true"] { text-decoration: underline; }
+.openui-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  border-radius: var(--tag-radius);
+}
 .openui-choice-cards img { max-width: var(--size-4-16); }
 .openui-option-visual:empty { display: none; }
 .openui-ranges input { vertical-align: middle; }

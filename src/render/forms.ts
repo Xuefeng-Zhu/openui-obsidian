@@ -332,6 +332,7 @@ export const choiceGroup: Builder = (node) => {
 export const selectableCards: Builder = (node) => {
   const cards = node.el.dataset.component === "OptionCards";
   const field = new Field(node, cards ? "optioncards" : "chips", true);
+  field.container.classList.add(cards ? "openui-choice-cards" : "openui-chips");
   let multiple = false;
   let selection: string[] = [];
   const controls: HTMLElement[] = [];
@@ -376,6 +377,5 @@ export const selectableCards: Builder = (node) => {
     controls.length = 0;
     list.update(elements(props.items).map(({ props: item }) => ({ item, scope })));
     field.connect(controls);
-    field.container.classList.toggle("openui-choice-cards", cards);
   };
 };

@@ -278,7 +278,8 @@ export const chart: Builder = (node) => {
     if (signature === previous) return;
     previous = signature;
     const compact = component === "SingleStackedBarChart";
-    const height = compact ? 102 : Math.max(180, Math.min(480, number(props.height, 280)));
+    const requestedHeight = number(props.height);
+    const height = compact ? 102 : Math.max(180, Math.min(480, requestedHeight > 0 ? requestedHeight : 280));
     const oneDimensional = ["PieChart", "RadialChart", "SingleStackedBarChart"].includes(component);
     const series = readSeries(props);
     const labels = oneDimensional ? array(props.labels).map(text) : component === "ScatterChart"
@@ -307,6 +308,7 @@ export const chart: Builder = (node) => {
     details.hidden = !rows.length;
     showData();
     attr(svg, "viewBox", "0 0 " + WIDTH + " " + height);
+    attr(svg, "height", requestedHeight > 0 ? String(requestedHeight) : null);
     attr(svg, "aria-label", component.replace(/([a-z])([A-Z])/g, "$1 $2") + (data ? ". " + data : ""));
     const marks = oneDimensional ? composition(component, props, height)
       : component === "RadarChart" ? radar(props, height)

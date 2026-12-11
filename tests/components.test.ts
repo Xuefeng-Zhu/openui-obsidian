@@ -54,7 +54,7 @@ const examples = {
   RadioItem: ['RadioGroup("color", [RadioItem("Blue", "Dark blue", "b")])', ".openui-choice-content", "BlueDark blue"],
   SwitchGroup: ['SwitchGroup("prefs", [SwitchItem("Reminders", "Daily", "reminders", true)])', '[role="group"] [role="switch"]'],
   SwitchItem: ['SwitchGroup("prefs", [SwitchItem("Reminders", "Daily", "reminders")])', ".openui-choice-content", "RemindersDaily"],
-  Chips: ['Chips("filters", "multiple", [ChipItem("new", "New")], null, ["new"])', 'button[aria-pressed="true"]', "New"],
+  Chips: ['Chips("filters", "multiple", [ChipItem("new", "New")], null, ["new"])', '.openui-chips button[aria-pressed="true"]', "New"],
   ChipItem: ['Chips("filters", "single", [ChipItem("new", "New", null, true)])', "button:disabled", "New"],
   OptionCards: ['OptionCards("choice", "single", [OptionCard("a", "First")], null, "a")', '.openui-choice-cards button[aria-pressed="true"]', "First"],
   OptionCard: ['OptionCards("choice", "single", [OptionCard("a", "First", "Details", Icon("star"))])', '.openui-option-visual [data-icon="star"]'],
