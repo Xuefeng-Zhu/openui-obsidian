@@ -505,6 +505,39 @@ bad = Query($tool, {path: "Unexpected.md", content: "oops"}, {path: ""})`, el, c
     expect(app.vault.getFileByPath("Unexpected.md")).toBeNull();
   });
 
+  it("reports the original missing tool names and keeps reads out of Mutation", async () => {
+    const { plugin } = await loadPlugin();
+    const read = vi.fn();
+    plugin.api.registerTool("widget_lookup", {
+      kind: "query", schema: z.object({}), description: "Look up widget data.", run: read,
+    });
+    const onError = vi.fn();
+    const el = container();
+    const renderer = plugin.createRenderer(el, plugin, "Tools.md", { callbacks: () => ({ onError }) });
+    renderer.replace(`root = Stack([TextContent(result.label), Button("Run", @Run(attempt))])
+$tool = "mutation:unregistered"
+result = Query($tool, {}, {label: "Waiting"})
+attempt = Mutation("widget_lookup", {})`);
+    await vi.waitFor(() => expect(onError).toHaveBeenLastCalledWith(expect.arrayContaining([
+      expect.objectContaining({
+        source: "query", code: "tool-not-found", toolName: "mutation:unregistered",
+        message: 'Query tool "mutation:unregistered" not found',
+        hint: expect.stringContaining("widget_lookup"),
+      }),
+    ])));
+    el.querySelector<HTMLButtonElement>('[data-component="Button"] button')!.click();
+    await vi.waitFor(() => expect(onError).toHaveBeenLastCalledWith(expect.arrayContaining([
+      expect.objectContaining({
+        source: "mutation", code: "tool-not-found", toolName: "widget_lookup",
+        message: 'Mutation tool "widget_lookup" not found',
+      }),
+    ])));
+    const diagnostics = el.querySelector("details")?.textContent;
+    expect(diagnostics).toContain('Query tool "mutation:unregistered" not found');
+    expect(diagnostics).toContain('Mutation tool "widget_lookup" not found');
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("refreshes queries on direct vault writes and coalesces vault and metadata events", async () => {
     const app = new App();
     const file = await app.vault.create("Demo.md", "Initial");

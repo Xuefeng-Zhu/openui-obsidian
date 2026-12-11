@@ -268,7 +268,7 @@ export default class OpenUIPlugin extends Plugin {
   ) {
     const renderer = new OpenUIRenderer(container, {
       app: this.app, owner, sourcePath, ...options, library: this.extensions.library,
-      distinguishToolKinds: true, toolProvider: this.extensions.toolProvider,
+      dispatchTool: this.extensions.dispatchTool,
     });
     this.renderers.add(renderer);
     return renderer;

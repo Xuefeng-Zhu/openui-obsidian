@@ -1,10 +1,11 @@
 import {
-  BuiltinActionType, createLibrary, defineAction, defineComponent, defineFunction, generatePrompt,
+  BuiltinActionType, ToolNotFoundError, createLibrary, defineAction, defineComponent, defineFunction, generatePrompt,
   type ActionEvent, type DefinedFunction, type InferStateFieldValue, type Library, type StateField, type ToolSpec,
 } from "@openuidev/lang-core";
 import type { App } from "obsidian";
 import { z } from "zod/v4";
 import { defaultLibrary, defaultLibrarySpec, defaultPromptOptions } from "./library";
+import type { DispatchTool, ToolKind } from "./tool-adapter";
 
 export interface ComponentContext {
   el: HTMLElement;
@@ -42,13 +43,13 @@ export interface ToolRegistration<T extends z.ZodObject, Output extends z.ZodTyp
   schema: T;
   output?: Output;
   description: string;
-  kind: "query" | "mutation";
+  kind: ToolKind;
   run(args: z.infer<T>): unknown | Promise<unknown>;
 }
 
 type ComponentRender = ComponentRegistration<z.ZodObject>["render"];
 export type OpenUILibrary = Library<ComponentRender | null> & { tools: readonly ToolSpec[] };
-type Registration = { name: string; spec: ToolSpec; kind: ToolRegistration<z.ZodObject>["kind"]; run: (args: unknown) => Promise<unknown> };
+type Registration = { spec: ToolSpec; kind: ToolKind; run: (args: unknown) => Promise<unknown> };
 
 export class ExtensionRegistry {
   private readonly components = new Map<string, ReturnType<typeof defineComponent<z.ZodObject, ComponentRender>>>();
@@ -92,7 +93,7 @@ export class ExtensionRegistry {
         annotations: { readOnlyHint: tool.kind === "query" },
       };
       return this.register(this.tools, name, {
-        name, spec, kind: tool.kind,
+        spec, kind: tool.kind,
         async run(args) {
           const result = tool.schema.safeParse(args);
           if (!result.success) throw new Error("Invalid arguments for " + name + ".");
@@ -106,9 +107,14 @@ export class ExtensionRegistry {
     return this.active ??= this.buildLibrary();
   }
 
-  toolProvider = () => Object.fromEntries([...this.tools.values()].map((tool) => [
-    tool.kind + ":" + tool.name, tool.run,
-  ]));
+  dispatchTool: DispatchTool = async (kind, name, args) => {
+    const tool = this.tools.get(name);
+    if (tool?.kind !== kind) {
+      const available = [...this.tools].filter(([, tool]) => tool.kind === kind).map(([name]) => name);
+      throw new ToolNotFoundError(name, available);
+    }
+    return tool.run(args);
+  };
 
   getAction(name: string) { return this.actions.get(name)?.handler; }
 
