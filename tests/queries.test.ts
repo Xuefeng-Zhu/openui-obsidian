@@ -39,7 +39,9 @@ dependent = Query("follow", {name: data.name}, {name: "Dependent"})`);
   });
 
   it("retries a failed mutation through its own control and displays the result in place", async () => {
-    const save = vi.fn().mockRejectedValueOnce(new Error("Write failed")).mockResolvedValueOnce({ id: 9 });
+    let resolve!: (result: { id: number }) => void;
+    const saving = new Promise<{ id: number }>((done) => { resolve = done; });
+    const save = vi.fn().mockRejectedValueOnce(new Error("Write failed")).mockReturnValueOnce(saving);
     const onAction = vi.fn();
     const { el, renderer, dispose } = mountRenderer({ toolProvider: () => ({ save }), callbacks: () => ({ onAction }) });
     try {
@@ -54,12 +56,46 @@ write = Mutation("save", {title: "Draft"})`);
       await vi.waitFor(() => expect(alert.textContent).toContain("Write failed"));
       expect(onAction).not.toHaveBeenCalled();
 
-      el.querySelector<HTMLButtonElement>('button[aria-label="Retry mutation write"]')!.click();
+      const retry = el.querySelector<HTMLButtonElement>('button[aria-label="Retry mutation write"]')!;
+      retry.click();
+      await vi.waitFor(() => expect(el.textContent).toContain("Running write…"));
+      expect(el.querySelector(".openui-content")?.getAttribute("aria-busy")).toBe("true");
+      expect(retry.disabled).toBe(true);
+      retry.click();
+      resolve({ id: 9 });
       await vi.waitFor(() => expect(result?.textContent).toMatch(/success: 9/));
+      expect(el.textContent).toContain("Completed: write");
+      expect(el.querySelector(".openui-content")?.hasAttribute("aria-busy")).toBe(false);
       expect(el.querySelector('[data-statement="result"]')).toBe(result);
       expect(alert.hidden).toBe(true);
       expect(save.mock.calls).toEqual([[{ title: "Draft" }], [{ title: "Draft" }]]);
       expect(onAction).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("refetches a state-dependent query with the last good result visible", async () => {
+    let resolve!: (value: string) => void;
+    const latest = new Promise<string>((done) => { resolve = done; });
+    const lookup = vi.fn().mockResolvedValueOnce("First result").mockReturnValueOnce(latest);
+    const { el, renderer, dispose } = mountRenderer({ toolProvider: () => ({ lookup }) });
+    try {
+      renderer.replace(`root = Stack([result, next])
+$id = 1
+result = TextContent(data)
+next = Button("Next", @Set($id, 2))
+data = Query("lookup", {id: $id}, "Waiting")`);
+      const result = el.querySelector('[data-statement="result"]');
+      expect(result?.textContent).toBe("Waiting");
+      expect(el.textContent).toContain("Loading data…");
+      await vi.waitFor(() => expect(result?.textContent).toBe("First result"));
+      el.querySelector<HTMLButtonElement>("button")!.click();
+      await vi.waitFor(() => expect(el.textContent).toContain("Refreshing data…"));
+      expect(result?.textContent).toBe("First result");
+      resolve("Second result");
+      await vi.waitFor(() => expect(result?.textContent).toBe("Second result"));
+      expect(lookup.mock.calls).toEqual([[{ id: 1 }], [{ id: 2 }]]);
     } finally {
       dispose();
     }

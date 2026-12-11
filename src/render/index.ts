@@ -70,6 +70,7 @@ export class OpenUIRenderer {
   private readonly mount: HTMLElement;
   private readonly content: HTMLElement;
   private readonly status: HTMLElement;
+  private readonly toolStatus: HTMLElement;
   private readonly failures: HTMLElement;
   private readonly diagnostic: HTMLDetailsElement;
   private readonly summary: HTMLElement;
@@ -84,6 +85,10 @@ export class OpenUIRenderer {
   constructor(container: HTMLElement, private readonly options: RendererOptions) {
     this.mount = container.createDiv("openui-block");
     this.status = this.mount.createDiv({
+      cls: "openui-status",
+      attr: { role: "status", "aria-live": "polite", "aria-atomic": "true" },
+    });
+    this.toolStatus = this.mount.createDiv({
       cls: "openui-status",
       attr: { role: "status", "aria-live": "polite", "aria-atomic": "true" },
     });
@@ -126,7 +131,12 @@ export class OpenUIRenderer {
         setText(label, message);
         attr(retry.buttonEl, "aria-label", "Retry " + error.source + (error.statementId ? " " + error.statementId : ""));
         retry.buttonEl.hidden = error.code === "query-cycle";
-        retry.setDisabled(!!this.frame?.view.isStreaming);
+        const view = this.frame?.view;
+        const id = error.statementId;
+        const pending = id && (error.source === "mutation"
+          ? view?.queryManager.getMutationResult(id)?.status === "loading"
+          : view?.queryManager.isLoading(id));
+        retry.setDisabled(!!view?.isStreaming || !!pending);
       } };
     });
 
@@ -192,8 +202,7 @@ export class OpenUIRenderer {
 
   private updateStatus() {
     const frame = this.frame;
-    const message = this.externalStatus || (frame?.view.isStreaming ? "Rendering OpenUI…" :
-      frame?.tree.isQueryLoading ? "Loading data…" : "");
+    const message = this.externalStatus || (frame?.view.isStreaming ? "Rendering OpenUI…" : "");
     setText(this.status, message);
   }
 
@@ -205,10 +214,24 @@ export class OpenUIRenderer {
     this.frame = frame;
     const { tree, view } = frame;
     this.root.update(tree.root ? [tree.root] : []);
-    const errors = view.queryManager.getSnapshot().__openui_errors;
+    const { __openui_errors: errors, __openui_refetching: refetching } = view.queryManager.getSnapshot();
     this.failureItems.update(errors.filter(({ source }) => source === "query" || source === "mutation"));
     this.failures.hidden = !this.failures.childElementCount;
-    attr(this.content, "aria-busy", view.isStreaming || tree.isQueryLoading ? "true" : null);
+    const mutations = this.session.parseResult?.mutationStatements ?? [];
+    const loading: string[] = [];
+    const completed: string[] = [];
+    for (const { statementId } of mutations) {
+      const status = view.queryManager.getMutationResult(statementId)?.status;
+      if (status === "loading") loading.push(statementId);
+      else if (status === "success") completed.push(statementId);
+    }
+    const toolMessage = [
+      tree.isQueryLoading && (refetching.length ? "Refreshing data…" : "Loading data…"),
+      loading.length && "Running " + loading.join(", ") + "…",
+      completed.length && "Completed: " + completed.join(", "),
+    ].filter(Boolean).join(" ");
+    setText(this.toolStatus, toolMessage);
+    attr(this.content, "aria-busy", view.isStreaming || tree.isQueryLoading || loading.length ? "true" : null);
     if (focus?.isConnected && this.host.document.activeElement !== focus && !focus.closest("[hidden]")) {
       focus.focus({ preventScroll: true });
       if ((focus instanceof HTMLInputElement || focus instanceof HTMLTextAreaElement) &&
