@@ -1,7 +1,7 @@
 # OpenUI for Obsidian narration
 
 The 67-second capture runs at normal speed. The live stream can start at a different time on each take. The model label stays visible until the answer is ready to insert.
-Cloudflare Workers AI generates the narration with Deepgram Aura 2 English and the Luna voice.
+Mistral Voxtral TTS 3 (`voxtral-mini-tts-3-0`) generates the narration with Rob (`voice_485`), a US English preset.
 
 | Start | End | Picture | Narration |
 | --- | --- | --- | --- |
