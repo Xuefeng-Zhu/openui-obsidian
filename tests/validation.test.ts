@@ -61,7 +61,17 @@ second = Form("second", Buttons([Button("Send")]), [FormControl("Name", Input("n
       const first = el.querySelector('form[aria-label="first"]')!;
       const second = el.querySelector('form[aria-label="second"]')!;
       first.querySelector("button")!.click();
-      expect(first.querySelectorAll('[aria-invalid="true"]')).toHaveLength(2);
+      const invalid = [...first.querySelectorAll('[aria-invalid="true"]')];
+      expect(invalid).toEqual([first.querySelector("input"), first.querySelector("textarea")]);
+      for (const control of invalid) {
+        const description = control.getAttribute("aria-describedby");
+        expect(description).toBeTruthy();
+        const message = document.getElementById(description ?? "");
+        expect(message?.classList.contains("openui-field-error")).toBe(true);
+        expect(message?.hidden).toBe(false);
+        expect(message?.textContent).toBe("This field is required");
+        expect(control.closest(".openui-field")?.nextElementSibling).toBe(message);
+      }
       expect(second.querySelectorAll('[aria-invalid="true"]')).toHaveLength(0);
       expect(document.activeElement).toBe(first.querySelector("input"));
       expect(onAction).not.toHaveBeenCalled();

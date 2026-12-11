@@ -1,4 +1,4 @@
-import { ButtonComponent, DropdownComponent, SliderComponent, TextAreaComponent, TextComponent, ToggleComponent } from "obsidian";
+import { ButtonComponent, DropdownComponent, SliderComponent, TextAreaComponent, TextComponent, ToggleComponent, setIcon } from "obsidian";
 import { parseStructuredRules, resolveStateField, validate, type ParsedRule, type StateField } from "@openuidev/lang-core";
 import {
   array, attr, domId, elements, enumValue, KeyedList, number, record, setText, text,
@@ -68,6 +68,7 @@ class Field implements FieldValidation {
   private currentError?: string;
   private controls: HTMLElement[] = [];
   private readonly errorEl: HTMLElement;
+  private readonly errorText: HTMLElement;
 
   constructor(private readonly node: DomNode, private readonly componentType: string, private readonly group = false) {
     this.container = node.el.createDiv("openui-field");
@@ -75,6 +76,10 @@ class Field implements FieldValidation {
     this.errorEl.id = domId();
     this.errorEl.setAttribute("aria-live", "polite");
     this.errorEl.hidden = true;
+    const icon = this.errorEl.createSpan("openui-field-error-icon");
+    icon.setAttribute("aria-hidden", "true");
+    setIcon(icon, "alert-circle");
+    this.errorText = this.errorEl.createSpan();
     if (group) this.container.setAttribute("role", "group");
   }
 
@@ -126,7 +131,7 @@ class Field implements FieldValidation {
   showError(error: string | undefined) {
     this.currentError = error;
     this.errorEl.hidden = !error;
-    setText(this.errorEl, error);
+    setText(this.errorText, error);
     this.syncAria();
   }
 

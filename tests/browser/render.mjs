@@ -23,6 +23,7 @@ const hostStyles = `
     --radius-s: 4px; --radius-m: 8px; --radius-l: 12px;
     --font-semibold: 600; --font-ui-smaller: 12px; --font-ui-small: 13px; --font-ui-large: 18px;
     --interactive-accent: #5378aa;
+    --text-error: #c32c43; --background-modifier-error: #fadadd;
     --background-modifier-hover: transparent;
     --code-background: var(--background-secondary);
     background: var(--background-primary);
@@ -175,6 +176,10 @@ test("operates native keyboard controls, announces updates and honors reduced mo
     await page.getByRole("button", { name: "Send", exact: true }).press("Enter");
     assert.equal(await field.getAttribute("aria-invalid"), "true");
     assert.equal(await field.evaluate((el) => el === document.activeElement), true);
+    assert.equal(await field.evaluate((el) => getComputedStyle(el).borderTopColor), "rgb(195, 44, 67)");
+    const fieldError = page.getByText("This field is required", { exact: true });
+    assert.equal(await fieldError.isVisible(), true);
+    assert.equal(await fieldError.evaluate((el) => getComputedStyle(el.parentElement).fontWeight), "600");
     const scroll = page.getByRole("region", { name: "Scrollable cards" });
     await scroll.focus();
     await scroll.press("ArrowRight");

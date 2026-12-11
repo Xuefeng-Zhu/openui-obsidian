@@ -219,8 +219,27 @@
 .openui-field, .openui-control { min-inline-size: 0; }
 .openui-field :is(input:not([type="checkbox"], [type="radio"]), textarea, select) { max-inline-size: 100%; }
 .openui-field-label { display: block; margin-block-end: var(--size-4-1); }
-.openui-field-error { color: var(--text-error); font-size: var(--font-ui-small); padding-block: var(--size-4-1); }
-.openui-field [aria-invalid="true"] { border-color: var(--text-error); }
+.openui-field-error:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  inline-size: fit-content;
+  margin-block-start: var(--size-4-1);
+  padding: var(--size-4-1) var(--size-4-2);
+  border-inline-start: var(--size-2-1) solid var(--text-error);
+  border-radius: var(--radius-s);
+  background-color: color-mix(in srgb, var(--background-modifier-error, var(--text-error)) 14%, var(--background-primary));
+  color: var(--text-error);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
+}
+.openui-field-error-icon { display: inline-flex; }
+.openui-field-error-icon svg { width: var(--font-ui-small); height: var(--font-ui-small); }
+.openui-field [aria-invalid="true"] {
+  border-color: var(--text-error);
+  box-shadow: 0 0 0 var(--border-width) var(--text-error);
+}
+.openui-field [aria-invalid="true"]:focus { box-shadow: 0 0 0 var(--size-2-1) var(--text-error); }
 .openui-choice {
   display: flex;
   gap: var(--size-4-2);
