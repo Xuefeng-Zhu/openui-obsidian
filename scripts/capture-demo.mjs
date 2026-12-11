@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const mode = process.argv[2];
-if (!["bootstrap", "screenshots", "video"].includes(mode)) {
-  throw new Error("Use bootstrap, screenshots, or video.");
+if (!["bootstrap", "screenshots", "polish-screenshots", "video"].includes(mode)) {
+  throw new Error("Use bootstrap, screenshots, polish-screenshots, or video.");
 }
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const screenshotDir = join(repo, "docs/screenshots");
@@ -44,7 +44,15 @@ async function openNote(path, source = false) {
   }, { path, source });
 }
 
+async function dismissTooltip() {
+  // Keep the pointer in the empty lower part of the demo vault's file explorer.
+  const y = await page.evaluate(() => window.innerHeight - 85);
+  await page.mouse.move(100, y);
+  await page.locator(".tooltip:visible").first().waitFor({ state: "hidden" });
+}
+
 async function theme(dark) {
+  await dismissTooltip();
   await page.evaluate((dark) => {
     if (document.body.classList.contains("theme-dark") !== dark) {
       window.app.commands.executeCommandById("theme:toggle-light-dark");
@@ -119,14 +127,35 @@ async function ask(capture) {
 }
 
 async function invalidForm() {
-  await reading.getByPlaceholder("Launch plan.md").fill("");
+  await reading.getByRole("cell", { name: "Relay Survey", exact: true }).waitFor();
+  const path = reading.getByPlaceholder("Launch plan.md");
+  await path.fill("");
   await reading.getByPlaceholder("What does this project aim to deliver?").fill("");
   await reading.getByRole("button", { name: "Create project", exact: true }).click();
   await reading.getByText("This field is required").filter({ visible: true }).first().waitFor();
   assert.equal(await reading.locator(".openui-field-error:visible").count(), 2);
+  assert.equal(await reading.locator('[aria-invalid="true"]').count(), 2);
+  assert.equal(await path.evaluate((el) => el === document.activeElement), true);
 }
 
-const screenshot = (name) => page.screenshot({ path: join(screenshotDir, name + ".png") });
+async function screenshot(name) {
+  await dismissTooltip();
+  await page.screenshot({ path: join(screenshotDir, name + ".png") });
+}
+
+async function formScreenshot() {
+  await openNote("Project Tracker.md");
+  await invalidForm();
+  await screenshot("form-validation");
+}
+
+async function darkScreenshot() {
+  await openNote("Task Dashboard.md");
+  await theme(true);
+  await reading.getByText("Task dashboard", { exact: true }).waitFor();
+  await reading.getByRole("button", { name: "Complete", exact: true }).first().waitFor();
+  await screenshot("dark-theme");
+}
 
 async function screenshots() {
   await mkdir(screenshotDir, { recursive: true });
@@ -138,12 +167,9 @@ async function screenshots() {
 
   await openNote("Reading List.md", true);
   await preview.getByText("Braiding Sweetgrass", { exact: true }).waitFor();
-  await preview.hover();
   await screenshot("live-preview");
 
-  await openNote("Project Tracker.md");
-  await invalidForm();
-  await screenshot("form-validation");
+  await formScreenshot();
 
   await openNote("Query Error.md");
   const retry = reading.getByRole("button", { name: "Retry query report" });
@@ -157,15 +183,18 @@ async function screenshots() {
   await reading.getByRole("combobox").selectOption("#field");
   await reading.getByRole("cell", { name: "Field Notes/Relay Survey.md" }).waitFor();
 
-  await openNote("Task Dashboard.md");
-  await theme(true);
-  await reading.getByText("Task dashboard", { exact: true }).waitFor();
-  await reading.getByRole("button", { name: "Complete", exact: true }).first().waitFor();
-  await screenshot("dark-theme");
+  await darkScreenshot();
 
   await theme(false);
   await openChat(470);
   await ask(() => screenshot("live-chat"));
+}
+
+async function polishScreenshots() {
+  await mkdir(screenshotDir, { recursive: true });
+  await prepare(1440, 840, 1);
+  await formScreenshot();
+  await darkScreenshot();
 }
 
 async function caption(text) {
@@ -218,6 +247,7 @@ async function video() {
     recorder.once("exit", (code, signal) => resolve(code === 0 ? undefined : new Error("FFmpeg stopped: " + (signal ?? code))));
   });
   const start = performance.now();
+  const elapsed = () => ((performance.now() - start) / 1000).toFixed(2);
   const at = async (seconds) => {
     await delay(Math.max(0, start + seconds * 1000 - performance.now()));
     assert.equal(recorder.exitCode, null, "FFmpeg exited during the take.");
@@ -254,9 +284,11 @@ async function video() {
     await caption("Create a project note with a validated form");
     await at(38);
     await invalidForm();
+    console.log(`Form errors visible at ${elapsed()}s.`);
+    await dismissTooltip();
     await caption("Required fields keep the vault write from running");
 
-    await at(43);
+    await at(41.65);
     await reading.getByPlaceholder("Launch plan.md").pressSequentially(projectPath, { delay: 48 });
     const summary = "Document the next relay handoff and confirm the inspection date.";
     await reading.getByPlaceholder("What does this project aim to deliver?").pressSequentially(summary, { delay: 34 });
@@ -270,6 +302,7 @@ async function video() {
       /Document the next relay handoff/);
 
     await at(55);
+    await dismissTooltip();
     await openNote(projectPath);
     await caption("The new Markdown note is ready in the vault");
     await page.locator(".markdown-preview-view:visible").getByText(summary, { exact: true }).waitFor();
@@ -280,6 +313,7 @@ async function video() {
     await caption("Switch to Obsidian’s dark theme");
     await reading.getByRole("combobox").selectOption("all");
     await reading.getByRole("row", { name: new RegExp(battery) }).getByRole("button", { name: "Reopen" }).waitFor();
+    console.log(`Dark dashboard visible at ${elapsed()}s.`);
 
     const error = await completed;
     if (error) throw error;
@@ -298,6 +332,7 @@ try {
     await page.evaluate(() => localStorage.setItem("enable-plugin-openuidemo", "true"));
     await page.evaluate(() => window.electron.remote.app.quit()).catch(() => {});
   } else if (mode === "screenshots") await screenshots();
+  else if (mode === "polish-screenshots") await polishScreenshots();
   else await video();
 } finally {
   await browser.close();
