@@ -1,5 +1,5 @@
 import type {
-  Command, MarkdownPostProcessorContext, RequestUrlParam,
+  Command, MarkdownPostProcessorContext, PluginManifest, RequestUrlParam,
   RequestUrlResponsePromise, ViewState,
 } from "obsidian";
 
@@ -174,6 +174,7 @@ export class App {
   metadataCache = new MetadataCache(this.vault);
   fileManager = new FileManager(this);
   workspace = new Workspace(this);
+  readonly pluginData = new Map<string, unknown>();
 }
 
 export class Workspace extends Events {
@@ -235,8 +236,11 @@ type Processor = (source: string, el: HTMLElement, ctx: MarkdownPostProcessorCon
 export class Plugin extends Component {
   readonly codeBlocks = new Map<string, Processor>();
   readonly commands = new Map<string, Command>();
-  private data: unknown;
-  constructor(readonly app: App = new App()) { super(); }
+  constructor(readonly app: App = new App(), manifest?: Pick<PluginManifest, "id">) {
+    super();
+    this.id = manifest?.id ?? "plugin";
+  }
+  private readonly id: string;
   registerMarkdownCodeBlockProcessor(language: string, processor: Processor) {
     this.codeBlocks.set(language, processor);
     this.register(() => this.codeBlocks.delete(language));
@@ -250,8 +254,8 @@ export class Plugin extends Component {
     this.app.workspace.factories.set(type, factory);
     this.register(() => this.app.workspace.factories.delete(type));
   }
-  async loadData() { return this.data === undefined ? null : structuredClone(this.data); }
-  async saveData(value: unknown) { this.data = structuredClone(value); }
+  async loadData() { return structuredClone(this.app.pluginData.get(this.id) ?? null); }
+  async saveData(value: unknown) { this.app.pluginData.set(this.id, structuredClone(value)); }
 }
 
 export class MarkdownRenderChild extends Component {
