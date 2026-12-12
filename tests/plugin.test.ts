@@ -1092,6 +1092,54 @@ sections = Accordion([AccordionItem("one", "One", [TextContent("First body")]),
     expect(openSection.open).toBe(true);
   });
 
+  it.each(["typing", "patch"])("retains state after editing one of two identical unmarked fences (%s)", async (mode) => {
+    const { app, plugin, process } = await loadPlugin();
+    const path = "Counters.md";
+    const source = `root = Stack([readout, Button("Add", @Set($count, $count + 1))])
+$count = 0
+readout = TextContent("Total: " + $count)`;
+    const updated = source.replace("Total:", "Updated:");
+    const fence = "```openui\n" + source + "\n```";
+    const markdown = fence + "\n\n" + fence;
+    const secondLine = fence.split("\n").length + 1;
+    const { editor, note } = await openEditor(app, path, markdown);
+    const first = container();
+    const second = container();
+    const firstContext = context(path, 0, "live-preview", markdown);
+    const secondContext = context(path, secondLine, "live-preview", markdown);
+    process(source, second, secondContext);
+    process(source, first, firstContext);
+    first.querySelector("button")!.click();
+    second.querySelector("button")!.click();
+    second.querySelector("button")!.click();
+    firstContext.owner.unload();
+    secondContext.owner.unload();
+
+    if (mode === "patch") {
+      editor.setCursor({ line: 2, ch: 0 });
+      const args = [editor, note] as unknown as Parameters<typeof plugin.noteStreams.editTarget>;
+      plugin.noteStreams.applyPatch(plugin.noteStreams.editTarget(...args)!, 'readout = TextContent("Updated: " + $count)');
+    } else {
+      const from = markdown.indexOf("Total:");
+      editor.cm.dispatch({ changes: { from, to: from + "Total:".length, insert: "Updated:" } });
+    }
+    const edited = editor.getValue();
+    expect(edited).toBe(markdown.replace("Total:", "Updated:"));
+
+    process(source, second, context(path, secondLine, "live-preview", edited));
+    process(updated, first, context(path, 0, "live-preview", edited));
+    expect(first.textContent).toContain("Updated: 1");
+    expect(second.textContent).toContain("Total: 2");
+    await flush();
+    plugin.unload();
+
+    const reopened = await loadPlugin(app);
+    reopened.process(updated, first, context(path, 0, "reopened", edited));
+    reopened.process(source, second, context(path, secondLine, "reopened", edited));
+    expect(first.textContent).toContain("Updated: 1");
+    expect(second.textContent).toContain("Total: 2");
+  });
+
   it("opens the editor prompt, renders a partial fence, preserves other edits, and undoes the completed fence together", async () => {
     const { plugin, mock, process, app } = await loadPlugin();
     plugin.updateSettings({ apiKey: "test-only", renderThrottleMs: 0 });

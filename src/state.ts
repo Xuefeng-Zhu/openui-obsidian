@@ -40,6 +40,23 @@ export class BlockStateStore {
     }
   }
 
+  has(path: string) { return this.entries.has(path); }
+
+  remap(path: string, keys: ReadonlyMap<string, string>) {
+    const blocks = this.entries.get(path);
+    if (!blocks) return;
+    const moves = Array.from(keys, ([from, to]) => ({ from, to, state: blocks.get(from) }));
+    if (!moves.some(({ to, state }) => state || blocks.has(to))) return;
+    // A later identical fence can take the edited fence's old occurrence key.
+    for (const { from } of moves) blocks.delete(from);
+    for (const { to, state } of moves) {
+      if (state) blocks.set(to, state);
+      else blocks.delete(to);
+    }
+    if (!blocks.size) this.entries.delete(path);
+    this.write(this.snapshot());
+  }
+
   set(path: string, key: string, state: BlockState) {
     const values = bindings(state);
     const previous = this.get(path, key) ?? {};
@@ -76,7 +93,9 @@ export function indexBlockStateKeys(note: string) {
   const doc = Text.of(note.split(/\r?\n/));
   const counts = new Map<string, number>();
   const idCounts = new Map<string, number>();
-  const candidates = new Map<number, { hashKey: string; source: string; replay: boolean; id?: string }>();
+  const candidates = new Map<number, {
+    hashKey: string; source: string; replay: boolean; from: number; to: number; id?: string;
+  }>();
   for (const fence of markdownFences(doc)) {
     const replay = fence.tag === replayFenceTag;
     if (!replay && !openUIFenceTags.some((tag) => tag === fence.tag)) continue;
@@ -89,14 +108,14 @@ export function indexBlockStateKeys(note: string) {
       ? /^ {0,3}%%[ \t]+openui-id:[ \t]+([a-zA-Z0-9_-]+)[ \t]+%%[ \t]*$/.exec(doc.line(markerLine).text)?.[1]
       : undefined;
     if (id) idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
-    candidates.set(fence.line, { hashKey: prefix + ":" + occurrence, source, replay, id });
+    candidates.set(fence.line, { hashKey: prefix + ":" + occurrence, source, replay, id, from: fence.from, to: fence.to });
   }
-  return new Map(Array.from(candidates, ([line, { hashKey, source, replay, id }]) => {
+  return new Map(Array.from(candidates, ([line, { hashKey, id, ...fence }]) => {
     const lineKey = "line:" + line;
     const identity = id && idCounts.get(id) === 1
       ? { key: "id:" + id, legacyKeys: [hashKey, lineKey] }
       : { key: hashKey, legacyKeys: [lineKey] };
-    return [line, { ...identity, source, replay }];
+    return [line, { ...identity, ...fence }];
   }));
 }
 

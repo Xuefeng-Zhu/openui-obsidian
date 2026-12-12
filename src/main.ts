@@ -279,8 +279,33 @@ export default class OpenUIPlugin extends Plugin {
   }
 
   syncEditor(path: string, update: ViewUpdate) {
-    for (const block of this.blocks.values()) {
-      if (block.location.path === path) block.syncEditor(update, this.noteStreams.draft);
+    const blocks = [...this.blocks.values()].filter((block) => block.location.path === path);
+    const keys = new Map<string, string>();
+    if (blocks.length || (this.settings.persistState && this.state.has(path))) {
+      const { changes, startState, state: { doc } } = update;
+      const before = this.blockKeys(startState.doc.toString());
+      const after = this.blockKeys(doc.toString());
+      const replacements = new Map<number, { to: number; fromAfter: number; toAfter: number }>();
+      changes.iterChangedRanges((from, to, fromAfter, toAfter) => {
+        replacements.set(from, { to, fromAfter, toAfter });
+      });
+      const fenceAt = (from: number, to: number) => {
+        const fence = after.get(doc.lineAt(from).number - 1);
+        if (fence?.from === from && fence.to === to) return fence;
+      };
+      for (const { key, from, to } of before.values()) {
+        if (!key.startsWith("fence:")) continue;
+        // An ordinary edit maps the old fence inward. A patch replaces the entire fence.
+        const replacement = replacements.get(from);
+        const next = fenceAt(changes.mapPos(from, 1), changes.mapPos(to, -1)) ??
+          (replacement?.to === to ? fenceAt(replacement.fromAfter, replacement.toAfter) : undefined);
+        if (next?.key.startsWith("fence:") && next.key !== key) keys.set(key, next.key);
+      }
+      if (this.settings.persistState && keys.size) this.state.remap(path, keys);
+    }
+    for (const block of blocks) {
+      block.location.key = keys.get(block.location.key) ?? block.location.key;
+      block.syncEditor(update, this.noteStreams.draft);
     }
   }
 
@@ -517,8 +542,7 @@ export default class OpenUIPlugin extends Plugin {
     const section = context.getSectionInfo(el);
     if (section && section.lineStart >= 0) {
       const { lineStart: line, text: note } = section;
-      if (this.stateIndex?.note !== note) this.stateIndex = { note, keys: indexBlockStateKeys(note) };
-      const fence = this.stateIndex.keys.get(line);
+      const fence = this.blockKeys(note).get(line);
       if (fence && fence.replay === replay && fence.source === source.replace(/\r\n/g, "\n").trim()) {
         return { path, docId, line, key: fence.key, legacyKeys: fence.legacyKeys };
       }
@@ -532,5 +556,10 @@ export default class OpenUIPlugin extends Plugin {
     let index = 0;
     while (siblings.has("source:" + hash + ":" + index)) index++;
     return { path, docId, key: "source:" + hash + ":" + index };
+  }
+
+  private blockKeys(note: string) {
+    if (this.stateIndex?.note !== note) this.stateIndex = { note, keys: indexBlockStateKeys(note) };
+    return this.stateIndex.keys;
   }
 }

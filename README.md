@@ -57,7 +57,7 @@ The transport uses `fetch()` and its response stream on desktop and mobile. Obsi
 
 You can adjust temperature, max tokens and render throttle in the settings tab. The default throttle is 80 ms. Set it to 0 for immediate updates. **Persist state** is on by default. Turning it off skips loading and saving a block's state while it is off.
 
-To keep a block's saved `$state` after editing its code, put `%% openui-id: my-block %%` on the line immediately after the closing fence. Use a different ID for each block in the note, with letters, digits, hyphens or underscores. If the block already has saved state, add the marker and reopen the note before changing the code so the plugin can migrate the saved values. Blocks without a unique marker use their current code and occurrence in the note as their identity.
+Editing a block's code in Obsidian keeps its saved `$state`. To give a block a permanent identity across external edits and reordering, put `%% openui-id: my-block %%` on the line immediately after the closing fence. Use a different ID for each block in the note, with letters, digits, hyphens or underscores. If the block already has saved state, add the marker and reopen the note so the plugin can migrate the saved values. Blocks without a unique marker use their code and occurrence in the note to restore saved state when opened.
 
 Each request includes a Lang Core system prompt generated from the active library. Run **OpenUI: Show system prompt** to inspect or copy it. The view updates when a plugin registers or removes a component, action or tool.
 
