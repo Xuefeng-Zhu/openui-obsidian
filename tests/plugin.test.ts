@@ -1264,9 +1264,12 @@ sections = Accordion([AccordionItem("one", "One", [TextContent("First body")]),
   it.each([
     ["root = a ?", "unfinished statement"],
     ["root = 1", "no usable entry"],
-    ["root = Stack([a])", "remove b without an explicit deletion"],
     ['a = TextContent("Changed")\nb =', "unfinished statement"],
     ['a = TextContent($x ? "yes" :)', "unfinished statement"],
+    ['a = TextContent("Changed") +', "unfinished statement"],
+    ['a = TextContent("Changed") "ignored"', "unfinished statement"],
+    ['a = TextContent(true ? "New" "Old")', "unfinished statement"],
+    ['```openui\na = TextContent("Changed")\n```\n```openui\nroot = Stack([a', "unfinished statement"],
   ])("rejects a stopped generated edit before changing the document or history (%s)", async (patch, detail) => {
     const { plugin, app } = await loadPlugin();
     plugin.updateSettings({ apiKey: "test-only" });
@@ -1290,22 +1293,29 @@ sections = Accordion([AccordionItem("one", "One", [TextContent("First body")]),
     expect(editor.getValue()).toBe(markdown);
   });
 
-  it("accepts a generated partial patch with an explicit deletion", async () => {
+  it.each([
+    ['a = TextContent(true ? "New" : "Old")\nb = null', 'root = Stack([a, b])\na = TextContent(true ? "New" : "Old")'],
+    ['root = Stack([a])', 'root = Stack([a])\na = TextContent("A")'],
+    ['Here is the change: 5" tall.\n```openui\na = TextContent("Changed")\n```',
+      'root = Stack([a, b])\na = TextContent("Changed")\nb = TextContent("B")'],
+    ['a = TextContent("Hello" "small")', 'root = Stack([a, b])\na = TextContent("Hello" "small")\nb = TextContent("B")'],
+  ])("applies a complete generated patch in one undo step (%s)", async (patch, expected) => {
     const { plugin, app } = await loadPlugin();
     plugin.updateSettings({ apiKey: "test-only" });
     const source = 'root = Stack([a, b])\na = TextContent("A")\nb = TextContent("B")';
     const markdown = "```openui\n" + source + "\n```\n";
     const { editor, note } = await openEditor(app, "Patch.md", markdown);
     editor.setCursor({ line: 2, ch: 0 });
+    const historyBefore = undoDepth(editor.cm.state);
     const target = plugin.noteStreams.editTarget(...[editor, note] as unknown as Parameters<typeof plugin.noteStreams.editTarget>)!;
     const network = provider();
-    const task = plugin.noteStreams.streamPatch(target, "Change A and delete B");
+    const task = plugin.noteStreams.streamPatch(target, "Edit the block");
     await vi.waitFor(() => expect(network.request).toHaveBeenCalledOnce());
-    network.send('a = TextContent(true ? "New" : "Old")\nb = null');
+    network.send(patch);
     network.finish();
     await task;
-    expect(editor.getValue()).toContain('a = TextContent(true ? "New" : "Old")');
-    expect(editor.getValue()).not.toContain('b = TextContent("B")');
+    expect(editor.getValue()).toBe("```openui\n" + expected + "\n```\n");
+    expect(undoDepth(editor.cm.state)).toBe(historyBefore + 1);
     expect(editor.undo()).toBe(true);
     expect(editor.getValue()).toBe(markdown);
   });

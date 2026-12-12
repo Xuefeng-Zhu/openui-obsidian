@@ -1,104 +1,67 @@
-import { isElementNode, parseExpression, split, tokenize, type ParseResult } from "@openuidev/lang-core";
+import { Text } from "@codemirror/state";
+import { mergeStatements, parseExpression, split, tokenize, walkAST, type ParseResult } from "@openuidev/lang-core";
+import { markdownFences, openUIFenceTags } from "../fence";
 
-// Core's parser recovers missing expressions as null and skips unfinished statements.
-// Validate the token structure before letting merge interpret null as a deletion.
-const tokensFor = (source: string) => tokenize(source)[0].t;
-const newline = tokensFor("\n");
-const eof = tokensFor("");
-const equals = tokensFor("=");
-const keys = new Set(["name", "Name", "$name", '"key"', "1"].map(tokensFor));
-const atoms = new Set([...keys, ...["true", "false", "null", "@Function"].map(tokensFor)]);
-const binary = new Set("+ - * / % == != < > <= >= && ||".split(" ").map(tokensFor));
-const [leftParen, rightParen, leftBracket, rightBracket, leftBrace, rightBrace, comma, colon, question, dot, not, minus, state, component, builtin] =
-  ["(", ")", "[", "]", "{", "}", ",", ":", "?", ".", "!", "-", "$name", "Name", "@Function"].map(tokensFor);
+const [openArray, comma, closeArray] = tokenize("[,]");
+const [newline, eof] = tokenize("\n");
+const [nullLiteral, colon, dot] = tokenize("null : .");
+const memberKeys = new Set(tokenize('name Name $name "key" 1').slice(0, -1).map(({ t }) => t));
+const endMarker = { ...tokenize("0")[0], v: Infinity };
 type Token = ReturnType<typeof tokenize>[number];
 
 function completeExpression(tokens: Token[]): boolean {
-  let index = 0;
-  const take = (kind: Token["t"]) => {
-    if (tokens[index]?.t !== kind) return false;
-    index++;
-    return true;
-  };
-
-  function list(close: Token["t"], item: () => boolean): boolean {
-    if (take(close)) return true;
-    while (item()) {
-      if (take(close)) return true;
-      if (!take(comma)) return false;
-      if (take(close)) return true;
-    }
+  if (tokens.some(({ t, v }, index) =>
+    (typeof v === "number" && !Number.isFinite(v)) || (t === dot.t && !memberKeys.has(tokens[index + 1]?.t)))) {
     return false;
   }
 
-  function operand(): boolean {
-    if (take(not) || take(minus)) return operand();
-    if (take(leftParen)) return expression() && take(rightParen);
-    if (take(leftBracket)) return list(rightBracket, expression);
-    if (take(leftBrace)) return list(rightBrace, () => keys.has(tokens[index++]?.t) && take(colon) && expression());
-    const token = tokens[index++];
-    if (!token || !atoms.has(token.t) || (typeof token.v === "number" && !Number.isFinite(token.v))) return false;
-    if (token.t === state && take(equals)) return expression();
-    return (token.t !== component && token.t !== builtin) || !take(leftParen) || list(rightParen, expression);
-  }
+  // An array with a trailing marker exposes unconsumed tokens because Core parses each item.
+  const wrapped = parseExpression([openArray, ...tokens, comma, endMarker, closeArray]);
+  if (wrapped.k !== "Arr" || wrapped.els.length !== 2) return false;
+  const [expression, end] = wrapped.els;
+  if (end.k !== "Num" || end.v !== endMarker.v) return false;
 
-  function expression(): boolean {
-    if (!operand()) return false;
-    while (index < tokens.length) {
-      if (take(question)) return expression() && take(colon) && expression();
-      if (take(dot)) {
-        if (!keys.has(tokens[index++]?.t)) return false;
-      } else if (take(leftBracket)) {
-        if (!expression() || !take(rightBracket)) return false;
-      } else if (binary.has(tokens[index].t)) {
-        index++;
-        if (!operand()) return false;
-      } else break;
-    }
-    return true;
-  }
-
-  return expression() && index === tokens.length;
+  // Core recovers missing operands as null and tolerates missing colons. Check
+  // that every null and object or ternary separator came from the source.
+  let nulls = 0;
+  let colons = 0;
+  walkAST(expression, (node) => {
+    if (node.k === "Null") nulls++;
+    else if (node.k === "Ternary") colons++;
+    else if (node.k === "Obj") colons += node.entries.length;
+  });
+  return nulls === tokens.filter(({ t }) => t === nullLiteral.t).length &&
+    colons === tokens.filter(({ t }) => t === colon.t).length;
 }
 
-function visibleStatements({ root, rootExpression }: ParseResult, source: string): Set<string> {
-  const statements = new Set(split(tokenize(source)).map(({ id }) => id));
-  const visible = new Set<string>();
-  const seen = new Set<unknown>();
-  const pending: unknown[] = [root, rootExpression];
-  while (pending.length) {
-    const node = pending.pop();
-    if (!node || typeof node !== "object" || seen.has(node)) continue;
-    seen.add(node);
-    if (isElementNode(node) && node.statementId && statements.has(node.statementId)) visible.add(node.statementId);
-    if ("componentId" in node && typeof node.componentId === "string" && statements.has(node.componentId)) {
-      visible.add(node.componentId);
-    }
-    for (const child of Object.values(node)) pending.push(child);
-  }
-  return visible;
+function patchBody(patch: string) {
+  const doc = Text.of(patch.split(/\r?\n/));
+  const fences = [...markdownFences(doc)];
+  const last = fences.at(-1);
+  // The Markdown scanner only yields closed fences. A later opener is still part of the reply.
+  if (last && /^ {0,3}(?:`{3,}|~{3,})[ \t]*(?:openui(?:-lang)?)?[ \t]*$/m.test(doc.sliceString(last.to))) return;
+  const openUI = fences.filter(({ tag }) => !tag || openUIFenceTags.some((known) => tag === known));
+  if (openUI.length) return openUI.map(({ source }) => source).join("\n");
+  const [fence] = fences;
+  if (fence?.from === 0 && fence.to === doc.length && fence.tag !== "openui-js") return fence.source;
+  return patch;
 }
 
-export function checkGeneratedPatch(
-  original: string, patch: string, merged: string, parse: (source: string) => ParseResult,
-): string | undefined {
-  const body = patch.trim().replace(/^```[^\n]*\n([\s\S]+)\n[ \t]*```$/, "$1");
+export function mergeGeneratedPatch(original: string, patch: string, parse: (source: string) => ParseResult) {
+  const body = patchBody(patch.trim());
+  if (body === undefined) return { error: "unfinished statement" };
   const tokens = tokenize(body);
   const statements = split(tokens);
-  const tokenCount = tokens.filter(({ t }) => t !== newline && t !== eof).length;
-  if (parse(patch).meta.incomplete || !statements.length ||
+  const tokenCount = tokens.filter(({ t }) => t !== newline.t && t !== eof.t).length;
+  if (!statements.length || parse(body).meta.incomplete ||
     statements.reduce((sum, { tokens }) => sum + 2 + tokens.length, 0) !== tokenCount ||
     statements.some(({ tokens }) => !completeExpression(tokens))) {
-    return "unfinished statement";
+    return { error: "unfinished statement" };
   }
 
-  const next = parse(merged);
-  if (!next.root && !next.rootExpression) return "the merged block has no usable entry";
-  const visible = visibleStatements(next, merged);
-  const replacements = new Map(statements.map(({ id, tokens }) => [id, parseExpression(tokens)]));
-  for (const id of visibleStatements(parse(original), original)) {
-    if (!visible.has(id) && replacements.get(id)?.k !== "Null") {
-      return "the merged block would remove " + id + " without an explicit deletion";
-    }
-  }
+  const source = mergeStatements(original, body);
+  const next = parse(source);
+  if (next.meta.incomplete) return { error: "unfinished statement" };
+  if (!next.root && !next.rootExpression) return { error: "the merged block has no usable entry" };
+  return { source };
 }

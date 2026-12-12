@@ -3,7 +3,7 @@ import { isolateHistory } from "@codemirror/commands";
 import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 import { editorInfoField, Notice, type Editor, type MarkdownFileInfo } from "obsidian";
 import { mergeStatements } from "@openuidev/lang-core";
-import { checkGeneratedPatch } from "./core/patch";
+import { mergeGeneratedPatch } from "./core/patch";
 import { fenceFor, fencePadding, findOpenUIFence, type OpenUIFence } from "./fence";
 import { IncompleteCompletion, safeErrorMessage } from "./llm";
 import { streamInBatches } from "./stream";
@@ -71,11 +71,12 @@ export class NoteStreams {
       new Notice("The OpenUI block changed before the patch could be applied.");
       return;
     }
-    const source = mergeStatements(target.source, patch);
+    let source: string;
     if (generated) {
-      const error = checkGeneratedPatch(target.source, patch, source, (text) => this.plugin.parseProgram(text));
-      if (error) throw new IncompleteCompletion("stop", error);
-    }
+      const result = mergeGeneratedPatch(target.source, patch, (text) => this.plugin.parseProgram(text));
+      if (result.error !== undefined) throw new IncompleteCompletion("stop", result.error);
+      source = result.source;
+    } else source = mergeStatements(target.source, patch);
     if (source === target.source) return;
     const fence = fenceFor(source, "", "", target.tag).text;
     const line = editor.state.doc.lineAt(from).number - 1;
