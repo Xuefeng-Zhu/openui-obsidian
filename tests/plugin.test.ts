@@ -730,9 +730,12 @@ attempt = Mutation("widget_lookup", {})`);
         message: 'Mutation tool "widget_lookup" not found',
       }),
     ])));
-    const diagnostics = el.querySelector("details")?.textContent;
-    expect(diagnostics).toContain('Query tool "mutation:unregistered" not found');
-    expect(diagnostics).toContain('Mutation tool "widget_lookup" not found');
+    for (const selector of ["details", ".openui-failures"]) {
+      const messages = el.querySelector(selector)?.textContent;
+      expect(messages).toContain('Query tool "mutation:unregistered" not found');
+      expect(messages).toContain('Mutation tool "widget_lookup" not found');
+      expect(messages).not.toMatch(/query:mutation:unregistered|mutation:widget_lookup/);
+    }
     expect(read).not.toHaveBeenCalled();
   });
 

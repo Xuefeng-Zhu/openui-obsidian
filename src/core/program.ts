@@ -1,4 +1,4 @@
-import { ACTION_STEPS, createParser, createStreamingParser, evaluate, type Library } from "@openuidev/lang-core";
+import { ACTION_STEPS, createParser, createStreamingParser, evaluate, type Library, type OpenUIError } from "@openuidev/lang-core";
 import {
   createRendererRuntime,
   type RendererOptions, type RendererRuntime, type RendererTree, type RendererView, type TriggerAction,
@@ -91,6 +91,8 @@ export class ProgramSession {
     if (!this.blocked) this.runtime.retry();
   }
 
+  publicError = (error: OpenUIError) => this.options.dispatchTool ? this.tools.publicError(error) : error;
+
   retryMutation(statementId: string) {
     const view = this.frame?.view;
     if (this.blocked || !view || view.queryManager.getMutationResult(statementId)?.status !== "error") return;
@@ -127,7 +129,7 @@ export class ProgramSession {
         const callbacks = this.options.callbacks?.() ?? {};
         const { onError } = callbacks;
         return this.options.dispatchTool && onError
-          ? { ...callbacks, onError: (errors) => onError(errors.map(this.tools.publicError)) } : callbacks;
+          ? { ...callbacks, onError: (errors) => onError(errors.map(this.publicError)) } : callbacks;
       },
     });
   }

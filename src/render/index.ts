@@ -252,7 +252,8 @@ export class OpenUIRenderer {
     this.root.update(tree.root ? [tree.root] : []);
     this.showDiagnostics(view.isStreaming ? this.programErrors : [...this.programErrors, ...this.renderErrors]);
     const { __openui_errors: errors, __openui_refetching: refetching } = view.queryManager.getSnapshot();
-    this.failureItems.update(errors.filter(({ source }) => source === "query" || source === "mutation"));
+    this.failureItems.update(errors.filter(({ source }) => source === "query" || source === "mutation")
+      .map(this.session.publicError));
     attr(this.failures, "hidden", this.failures.childElementCount ? null : "");
     const mutations = this.session.parseResult?.mutationStatements ?? [];
     const loading: string[] = [];
