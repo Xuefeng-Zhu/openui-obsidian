@@ -8,7 +8,7 @@ See the [reading list in Live Preview](docs/screenshots/live-preview.png), [chat
 
 ## Install from source
 
-Use Node.js 22 and npm to build the plugin.
+Use Node.js 22 and npm to build the plugin for Obsidian 1.5.0 or later. The build bundles Lang Core, Zod and the replay programs. Obsidian supplies its API and CodeMirror.
 
 ```sh
 npm ci
@@ -18,6 +18,16 @@ npm run build
 Create `<vault>/.obsidian/plugins/openui/` and copy `main.js`, `manifest.json`, and `styles.css` into it. Reload Obsidian.
 
 Open **Settings → Community plugins**, choose **Turn on community plugins**, and accept the trust prompt if Obsidian displays it. Enable **OpenUI** in the installed plugins list.
+
+## Hello in a blank vault
+
+After building, run `node scripts/create-demo-vault.mjs`. It prints the path to a new temporary folder containing only the three release files under `.obsidian/plugins/openui/`. In Obsidian, choose **Open folder as vault**, select that folder and enable OpenUI as above. Create a note called **Hello**, paste this block and switch to Reading view. You should see **Hello** as rendered text.
+
+````markdown
+```openui
+root = Stack([TextContent("Hello")])
+```
+````
 
 ## Examples
 
@@ -93,6 +103,18 @@ task-dashboard
 ````
 
 The IDs, source programs and chunk timing are in [examples](examples).
+
+### Try the project tracker offline
+
+In the blank vault, paste this block into a second note and switch to Reading view. Leave the provider settings empty.
+
+````markdown
+```openui-stream
+project-tracker
+```
+````
+
+Watch **Project tracker** appear while the replay is streaming. When it finishes, enter `Launch plan.md` in **Note path** and `Plan the release` in **Summary**. Click **Create project**, check the path and choose **Confirm write**. The table should refresh automatically with **Launch plan** and its path. Open `Launch plan.md` to verify that it contains `#project` and your summary.
 
 ## Plugin API
 
@@ -180,6 +202,12 @@ npm run typecheck
 npm test
 npm run build
 node scripts/verify-release.mjs
+```
+
+To check the release in Obsidian after building, use a Linux desktop session with Obsidian installed. Close Obsidian first and set `OBSIDIAN_BIN` to the full path of the Electron executable for Obsidian. The test uses Playwright with a temporary profile, enables OpenUI only in its test vault and removes the profile and vault afterward. It needs no provider credentials.
+
+```sh
+OBSIDIAN_BIN=/opt/Obsidian/obsidian node --test tests/desktop.mjs
 ```
 
 On Linux, install Chromium and its system dependencies before running the browser checks.
