@@ -202,7 +202,7 @@ export const gallery: Builder = (node) => {
   node.cleanup(() => { setDialogOpen(dialog, false); images.dispose(); });
   return (props) => {
     const current = items[selected]?.src;
-    items = array(props.images).map(record);
+    items = array(props.images).filter((item) => item != null).map(record);
     images.update(items);
     if (selected < 0) return;
     if (items.length) {
@@ -274,7 +274,7 @@ export const tags: Builder = (node) => {
   node.cleanup(() => list.dispose());
   return (props) => {
     host.dataset.size = text(props.size) || "md";
-    list.update(array(props.tags));
+    list.update(array(props.tags).filter((item) => item != null));
   };
 };
 

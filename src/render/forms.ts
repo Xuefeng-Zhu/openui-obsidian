@@ -266,8 +266,10 @@ export const slider: Builder = (node) => {
     max = Math.max(min, number(props.max, 100));
     step = number(props.step, props.variant === "discrete" ? 1 : 0);
     const value = field.configure(props, scope, props.defaultValue);
-    values = array(value).map((item) => Math.min(max, Math.max(min, number(item, min))));
-    if (!values.length) values.push(min);
+    const entries = array(value);
+    values = entries.filter((item) => item != null)
+      .map((item) => Math.min(max, Math.max(min, number(item, min))));
+    if (!entries.length) values.push(min);
     const caption = text(props.label) || text(props.name);
     setText(label, caption);
     controls.length = 0;

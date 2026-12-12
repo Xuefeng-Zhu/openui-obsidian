@@ -127,5 +127,29 @@ test("Obsidian renders Hello and streams, writes and refreshes Project tracker",
     assert.deepEqual(await block.locator("tbody td").allInnerTexts(), ["Launch plan", "Launch plan.md"]);
     assert.match(await readFile(join(vault, "Launch plan.md"), "utf8"), /#project\s+Plan the release\s*$/);
     await checkErrors();
+
+    await page.route("https://example.org/*.svg", route => route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="7"/></svg>',
+    }));
+    await openNote("Widgets.md", [
+      "```openui",
+      'root = Stack([tags, gallery, scores, TextContent("OK")])',
+      'tags = TagBlock(["A", null, "B"])',
+      'gallery = ImageGallery([{src:"https://example.org/a.svg",alt:"A"}, null, {src:"https://example.org/b.svg",alt:"B"}])',
+      'scores = Slider("score", "discrete", 0, 10, 1, [1, null, 3], "Scores")',
+      "```",
+    ].join("\n"));
+    await block.getByText("OK", { exact: true }).waitFor();
+    assert.deepEqual(await block.locator(".openui-tag").allTextContents(), ["A", "B"]);
+    const thumbnails = block.locator(".openui-gallery-thumbnail");
+    assert.deepEqual(await thumbnails.evaluateAll(buttons => buttons.map(button => button.querySelector("img")?.alt)), ["A", "B"]);
+    const sliders = block.locator('input[type="range"]');
+    const values = () => sliders.evaluateAll(inputs => inputs.map(input => input.valueAsNumber));
+    assert.deepEqual(await values(), [1, 3]);
+    await sliders.nth(1).press("ArrowRight");
+    assert.deepEqual(await values(), [1, 4]);
+    assert.deepEqual(await block.locator(".openui-ranges output").allTextContents(), ["1", "4"]);
+    await checkErrors();
   });
 });

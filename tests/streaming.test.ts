@@ -34,20 +34,54 @@ let mounted: ReturnType<typeof mountRenderer> | undefined;
 afterEach(() => { mounted?.dispose(); mounted = undefined; });
 
 describe("Native streaming reconciliation", () => {
-  it.each([
-    'TagBlock(["A", null, "B"])',
-    'ImageGallery([{src:"https://example.org/a.jpg",alt:"A"}, null, {src:"https://example.org/b.jpg",alt:"B"}])',
-    'Slider("score", "discrete", 0, 10, 1, [1, null, 3], "Scores")',
-  ])("keeps sibling content through completion with %s", (block) => {
+  function streamBlock(block: string, checkWidgets: (el: HTMLElement) => void) {
     const { el, renderer } = mounted = mountRenderer();
     const check = () => {
       expect(el.querySelector(".openui-stack")?.textContent).toMatch(/OK$/);
       expect(el.querySelector("details.openui-diagnostics:not([hidden])")).toBeNull();
+      checkWidgets(el);
     };
     renderer.push(`root = Stack([block, TextContent("OK")])\nblock = ${block}`);
     check();
     renderer.end();
     check();
+    return { el, renderer };
+  }
+
+  it("skips null tags through completion", () => {
+    streamBlock('TagBlock(["A", null, "B"])', (el) => {
+      expect([...el.querySelectorAll(".openui-tag")].map((tag) => tag.textContent)).toEqual(["A", "B"]);
+    });
+  });
+
+  it("skips null images in thumbnails and preview navigation", () => {
+    const gallery = 'ImageGallery([{src:"https://example.org/a.jpg",alt:"A"}, null, {src:"https://example.org/b.jpg",alt:"B"}])';
+    const { el } = streamBlock(gallery, (host) => {
+      const buttons = host.querySelectorAll(".openui-gallery-thumbnail");
+      expect([...buttons].map((button) => button.querySelector("img")?.alt)).toEqual(["A", "B"]);
+    });
+    el.querySelector<HTMLButtonElement>(".openui-gallery-thumbnail")!.click();
+    el.querySelector<HTMLButtonElement>('[aria-label="Next image"]')!.click();
+    expect(el.querySelector("dialog img")?.getAttribute("alt")).toBe("B");
+    el.querySelector<HTMLButtonElement>('[aria-label="Previous image"]')!.click();
+    expect(el.querySelector("dialog img")?.getAttribute("alt")).toBe("A");
+  });
+
+  it("keeps zero and skips a list containing only null slider values", () => {
+    streamBlock('Stack([Slider("zero", "discrete", -5, 5, 1, [null, 0]), Slider("empty", "discrete", 0, 10, 1, [null])])', (el) => {
+      expect([...el.querySelectorAll("output")].map((output) => output.textContent)).toEqual(["0"]);
+    });
+  });
+
+  it("skips null slider values and saves edits in displayed order", () => {
+    const ranges = (host: HTMLElement) => [...host.querySelectorAll<HTMLInputElement>('input[type="range"]')];
+    const values = (host: HTMLElement) => ranges(host).map((input) => input.valueAsNumber);
+    const { el, renderer } = streamBlock('Slider("score", "discrete", 0, 10, 1, [1, null, 3], "Scores")', (host) => {
+      expect(values(host)).toEqual([1, 3]);
+    });
+    enter(ranges(el)[1], "4");
+    expect(values(el)).toEqual([1, 4]);
+    expect(renderer.state.score).toMatchObject({ value: [1, 4] });
   });
 
   it("omits unresolved references and inserts resolved children without moving existing DOM", () => {
