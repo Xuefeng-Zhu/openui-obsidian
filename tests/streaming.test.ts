@@ -34,6 +34,22 @@ let mounted: ReturnType<typeof mountRenderer> | undefined;
 afterEach(() => { mounted?.dispose(); mounted = undefined; });
 
 describe("Native streaming reconciliation", () => {
+  it.each([
+    'TagBlock(["A", null, "B"])',
+    'ImageGallery([{src:"https://example.org/a.jpg",alt:"A"}, null, {src:"https://example.org/b.jpg",alt:"B"}])',
+    'Slider("score", "discrete", 0, 10, 1, [1, null, 3], "Scores")',
+  ])("keeps sibling content through completion with %s", (block) => {
+    const { el, renderer } = mounted = mountRenderer();
+    const check = () => {
+      expect(el.querySelector(".openui-stack")?.textContent).toMatch(/OK$/);
+      expect(el.querySelector("details.openui-diagnostics:not([hidden])")).toBeNull();
+    };
+    renderer.push(`root = Stack([block, TextContent("OK")])\nblock = ${block}`);
+    check();
+    renderer.end();
+    check();
+  });
+
   it("omits unresolved references and inserts resolved children without moving existing DOM", () => {
     const { el, renderer } = mounted = mountRenderer();
     renderer.push('root = Stack([first, late, kept])\nfirst = TextContent("First")\nkept = TextContent("Kept")\n');

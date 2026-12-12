@@ -67,6 +67,12 @@ let browser;
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
+async function closePage(page) {
+  const errors = await page.pageErrors();
+  await page.close();
+  assert.deepEqual(errors, [], "Uncaught browser errors");
+}
+
 async function mount(page, program, width, surface, palette = palettes["Minimal light"]) {
   await page.setContent('<div id="unrelated"><button aria-selected="true">Other plugin</button></div>');
   const [background, card, foreground, muted, border] = palette;
@@ -156,7 +162,7 @@ test("retains readable theme colors and confines overflow to cards, code and tab
         assert.equal(measurements.selectedMark, "underline");
         assert.deepEqual(measurements.tagPadding, ["4px", "12px"]);
         assert.deepEqual(measurements.buttonPadding, ["8px", "16px"]);
-      } finally { await page.close(); }
+      } finally { await closePage(page); }
     });
   }
 });
@@ -216,5 +222,5 @@ test("operates native keyboard controls, announces updates and honors reduced mo
     assert.match(await page.getByRole("status").first().textContent(), /Rendering OpenUI…/);
     await page.evaluate(() => globalThis.openUI.end());
     assert.equal(await page.locator(".openui-content").getAttribute("aria-busy"), null);
-  } finally { await page.close(); }
+  } finally { await closePage(page); }
 });

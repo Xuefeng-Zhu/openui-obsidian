@@ -197,8 +197,6 @@ For desktop testing on a VM with an authenticated HTTPS proxy, run `NODE_USE_ENV
 
 CI runs the DOM and Chromium suites and uploads `main.js`. The release workflow checks version tags and creates a draft with `main.js`, `manifest.json`, and `styles.css`.
 
-See the [renderer gap review](GAP_REVIEW.md) for spec coverage evidence.
-
 ## License
 
 MIT, see [LICENSE](LICENSE). Third-party material keeps its upstream license; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
