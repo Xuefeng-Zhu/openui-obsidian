@@ -61,7 +61,7 @@ Editing a block's code in Obsidian keeps its saved `$state`. To give a block a p
 
 Each request includes a Lang Core system prompt generated from the active library. Run **OpenUI: Show system prompt** to inspect or copy it. The view updates when a plugin registers or removes a component, action or tool.
 
-Click an `@ToAssistant` action in a note or chat answer to send a follow-up. The action sends its message, the block source, source note path, current state and form values to the configured provider. Chat follow-ups include the conversation history, including partial answers kept with **Stop**. A note action opens the chat pane if needed.
+Click an `@ToAssistant` action in a note or chat answer to send a follow-up. The action sends its message, the block source, source note path, current state and form values to the configured provider. Chat follow-ups include only completed exchanges. **Stop** keeps the partial answer visible in the pane. A note action opens the chat pane if needed.
 
 ## Vault tools
 
@@ -172,6 +172,8 @@ hello = Button("Show greeting", @ShowGreeting(greeting.message))
 ````
 
 ## Development
+
+See [OpenUI Lang conformance](CONFORMANCE.md) for check results and tests.
 
 ```sh
 npm run typecheck

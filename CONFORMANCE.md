@@ -1,0 +1,13 @@
+# OpenUI Lang conformance
+
+Run the linked tests with `npm test`. Unverified rows link to related tests that cover part of the check.
+
+| Check | Status | Tests |
+| --- | --- | --- |
+| C1 · OpenUI 1.0 fixtures | Pass | [Programs](tests/conformance/program.test.ts) and [mounted interactions](tests/conformance/interactions.test.ts) |
+| C2 · Scoped signup submission | Unverified | [Native form validation](tests/validation.test.ts) |
+| C6 · Rejected and omitted actions | Unverified | [Action interactions](tests/conformance/interactions.test.ts) |
+| C15 · Final parsing across chunk boundaries | Unverified | [Stream and batch parsing](tests/program.test.ts) |
+| C17 · Visible progress before completion | Unverified | [Native streaming reconciliation](tests/streaming.test.ts) |
+| C24 · Decoded deltas and interrupted streams | Pass | [Chat pane tests for clean completion, error, Stop and content replacement](tests/plugin.test.ts) |
+| C26 · Scalar children and explicit nulls | Unverified | [Gallery and slider rendering](tests/components.test.ts) |

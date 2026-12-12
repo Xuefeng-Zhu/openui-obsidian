@@ -1,5 +1,5 @@
 import { ButtonComponent, ItemView, Notice, TextAreaComponent, type WorkspaceLeaf } from "obsidian";
-import type { ActionEvent } from "@openuidev/lang-core";
+import { parseMessage, type ActionEvent } from "@openuidev/lang-core";
 import type OpenUIPlugin from "./main";
 import { insertProgram } from "./fence";
 import { IncompleteCompletion, safeErrorMessage, type ChatMessage } from "./llm";
@@ -120,8 +120,8 @@ export class ChatView extends ItemView {
     const reveal = () => { this.transcript.scrollTop = this.transcript.scrollHeight; };
     reveal();
     const settings = this.plugin.settings;
-    let status = "Done";
-    let incomplete = false;
+    let status = "Stopped";
+    let completed = false;
     try {
       await streamInBatches(tokens(controller.signal), controller, settings.renderThrottleMs, (chunk) => {
         if (this.controller !== controller) return;
@@ -131,23 +131,26 @@ export class ChatView extends ItemView {
         if (atEnd) reveal();
       });
       if (!controller.signal.aborted) {
+        source = parseMessage(source).content;
         if (!source.trim()) throw new Error("The response contained no OpenUI source.");
         if (retry && this.plugin.isIncomplete(source)) throw new IncompleteCompletion("stop", "unfinished statement");
+        renderer.end();
+        completed = true;
+        status = "Done";
       }
     } catch (error) {
       if (!controller.signal.aborted || error !== controller.signal.reason) {
-        incomplete = error instanceof IncompleteCompletion;
-        status = incomplete ? "OpenUI response incomplete (" + safeErrorMessage(error, settings.apiKey) + ")."
+        status = error instanceof IncompleteCompletion ? "OpenUI response incomplete (" + safeErrorMessage(error, settings.apiKey) + ")."
           : "Error — " + safeErrorMessage(error, settings.apiKey);
       }
     } finally {
       if (this.controller === controller) {
         this.controller = undefined;
-        renderer.end();
-        if (status === "Done" && source.trim()) remember?.(source);
-        renderer.announce(controller.signal.aborted && status === "Done" ? "Stopped" : status);
-        insert.setDisabled(incomplete || !source.trim());
-        if (incomplete && retry) new ButtonComponent(actions).setButtonText("Retry").onClick(retry);
+        if (completed) remember?.(source);
+        else source = parseMessage(source, { streaming: true }).content;
+        renderer.announce(status);
+        insert.setDisabled(!completed);
+        if (!completed && retry) new ButtonComponent(actions).setButtonText("Retry").onClick(retry);
         copy.setDisabled(!source.trim());
         this.send.setDisabled(false);
         this.stop.setDisabled(true);

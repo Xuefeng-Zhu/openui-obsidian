@@ -880,6 +880,52 @@ describe("OpenUI system prompt", () => {
 describe("OpenUI chat pane", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
+  it.each(["end", "error", "stop"])("shows decoded deltas and completes only on clean end (%s)", async (outcome) => {
+    const { plugin } = await loadPlugin();
+    plugin.updateSettings({ renderThrottleMs: 0 });
+    const chat = (await plugin.openChat())!;
+    const pane = chat.contentEl;
+    const remember = vi.fn();
+    const chunks = ['root = Stack([title])\n', 'title = TextContent("Online', ' now")'];
+    const frames: unknown[] = [];
+    const busy = () => pane.querySelector(".openui-content")?.getAttribute("aria-busy");
+    await chat.showResponse("Status", "", async function* () {
+      for (const chunk of chunks) {
+        yield chunk;
+        frames.push([pane.querySelector(".openui-stack")?.textContent, busy(), remember.mock.calls.length]);
+      }
+      if (outcome === "error") throw new Error("Disconnected");
+      if (outcome === "stop") [...pane.querySelectorAll("button")].find((el) => el.textContent === "Stop")!.click();
+    }, remember);
+    expect(frames).toEqual([["", "true", 0], ["Online", "true", 0], ["Online now", "true", 0]]);
+    expect(pane.querySelector(".openui-stack")?.textContent).toBe("Online now");
+    const status = pane.querySelector('[aria-live="polite"]')?.textContent;
+    if (outcome === "end") {
+      expect(status).toBe("Done");
+      expect(remember).toHaveBeenCalledExactlyOnceWith(chunks.join(""));
+      expect(busy()).toBeNull();
+    } else {
+      expect(status).toBe(outcome === "stop" ? "Stopped" : "Error — Disconnected");
+      expect(remember).not.toHaveBeenCalled();
+      expect(busy()).toBe("true");
+    }
+  });
+
+  it("completes only the active program after a decoded content replacement", async () => {
+    const { plugin } = await loadPlugin();
+    plugin.updateSettings({ renderThrottleMs: 0 });
+    const chat = (await plugin.openChat())!;
+    const remember = vi.fn();
+    const source = 'root = TextContent("Café ✨")';
+    await chat.showResponse("Status", "", async function* () {
+      yield ']]>openui:content?library=test\r\nroot = TextContent("Old version")';
+      yield "]]>openui:content\n" + source;
+      yield '\n]]>openui:context\n{"internal":true}\n]]>openui:end\n';
+    }, remember);
+    expect(chat.contentEl.querySelector(".openui-content")?.textContent).toBe("Café ✨");
+    expect(remember).toHaveBeenCalledExactlyOnceWith(source);
+  });
+
   it("opens from ribbon and command, streams via the native renderer, and follows up with state", async () => {
     const { plugin, mock, app } = await loadPlugin();
     plugin.updateSettings({ apiKey: "test-only", renderThrottleMs: 0 });
@@ -937,12 +983,13 @@ next = Button("Continue", @ToAssistant("Refine it", "tracker"))`);
     button("Stop").click();
     await vi.waitFor(() => expect(pane.textContent).toContain("Stopped"));
     expect(request.mock.calls[1][1]?.signal?.aborted).toBe(true);
-    button("Resume").click();
+    expect(button("Resume").disabled).toBe(true);
+    enter(pane.querySelector("textarea")!, "Keep going");
+    button("Send").click();
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3));
     const third = JSON.parse(String(request.mock.calls[2][1]?.body));
     expect(third.messages.slice(3)).toEqual([
-      second.messages[3], { role: "assistant", content: partial },
-      { role: "user", content: expect.stringContaining("Keep going") },
+      { role: "user", content: "Keep going" },
     ]);
     send('root = Stack([TextContent("Resumed")])');
     finish();
