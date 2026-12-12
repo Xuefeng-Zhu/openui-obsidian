@@ -81,10 +81,12 @@ describe("Tool failures and retry", () => {
   });
 
   it("waits for stream end, shows defaults through failure, and retries only the failed query", async () => {
-    const fetch = vi.fn().mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce({ name: "Online" });
+    const offline = new Error("Offline");
+    const fetch = vi.fn().mockRejectedValueOnce(offline).mockResolvedValueOnce({ name: "Online" });
     const independent = vi.fn().mockResolvedValue({ name: "Independent" });
     const follow = vi.fn().mockResolvedValue({ name: "Followed" });
     const { el, renderer, dispose } = mountRenderer({ toolProvider: () => ({ fetch, independent, follow }) });
+    const report = vi.spyOn(console, "error").mockImplementationOnce(() => {});
     try {
       renderer.push(`root = Stack([label, TextContent(other.name), TextContent(dependent.name)])
 label = TextContent(data.name)
@@ -99,6 +101,7 @@ dependent = Query("follow", {name: data.name}, {name: "Dependent"})`);
       expect(follow).not.toHaveBeenCalled();
       renderer.end();
       await vi.waitFor(() => expect(alert.textContent).toContain("Offline"));
+      expect(report).toHaveBeenCalledExactlyOnceWith('Query "fetch" failed:', offline);
       expect(alert.hidden).toBe(false);
       expect(label?.textContent).toBe("Waiting");
       expect(follow).not.toHaveBeenCalled();
@@ -112,6 +115,7 @@ dependent = Query("follow", {name: data.name}, {name: "Dependent"})`);
       expect(independent).toHaveBeenCalledTimes(1);
       expect(follow).toHaveBeenCalledExactlyOnceWith({ name: "Online" });
     } finally {
+      report.mockRestore();
       dispose();
     }
   });
