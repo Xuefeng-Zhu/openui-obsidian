@@ -5,6 +5,7 @@ import { reactive } from "@openuidev/lang-core/runtime";
 import type { App as ObsidianApp } from "obsidian";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import manifest from "../manifest.json";
+import { ExtensionRegistry } from "../src/core/extensions";
 import OpenUIPlugin from "../src/main";
 import { App, Component, MarkdownView, type Plugin } from "./mocks/obsidian";
 import { enter, flush } from "./render-helper";
@@ -605,6 +606,26 @@ right = Form("right", Buttons([WidgetSubmit(@SaveWidget())]), [
     expect(plugin.systemPrompt).not.toContain("Percent(part: number");
     expect(content.textContent).not.toContain("30%");
     expect(el.querySelector("details")?.textContent).toContain("unknown-function");
+  });
+
+  it.each(["inventorySlot", "_Inventory"])("rejects %s before publishing a component", (name) => {
+    const changed = vi.fn();
+    const registry = new ExtensionRegistry(changed);
+    const original = registry.library;
+    const slot = {
+      props: z.object({ item: z.string() }),
+      description: "An inventory slot.",
+      render() {},
+    };
+
+    expect(() => registry.api.registerComponent(name, slot)).toThrow(name);
+    expect(changed).not.toHaveBeenCalled();
+    expect(registry.library).toBe(original);
+    expect(registry.library.components).not.toHaveProperty(name);
+
+    registry.api.registerComponent("InventorySlot", slot);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(registry.library.components).toHaveProperty("InventorySlot");
   });
 
   it("registers a component, typed action and query in mounted blocks and the system prompt", async () => {

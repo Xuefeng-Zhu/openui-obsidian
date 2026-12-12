@@ -69,6 +69,9 @@ export class ExtensionRegistry {
       name: string, { props, description, render, bindingProps = [] }: ComponentRegistration<T>,
     ) => {
       this.checkName(name);
+      if (!/^[A-Z]/.test(name)) {
+        throw new Error("Invalid OpenUI component name " + name + ". Expected an uppercase initial.");
+      }
       for (const key of bindingProps) {
         if (!Object.hasOwn(props.shape, key)) throw new Error("Unknown OpenUI binding prop " + name + "." + key + ".");
       }
