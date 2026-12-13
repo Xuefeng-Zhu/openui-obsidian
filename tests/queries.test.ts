@@ -229,3 +229,26 @@ it("shows defaults through loading and retains the last success across overlappi
     expect(read).toHaveBeenCalledTimes(3);
   } finally { dispose(); }
 });
+
+it("evaluates missing entries and shadowed iterators consistently across defaults, reads and writes", async () => {
+  const read = vi.fn().mockResolvedValue({});
+  const save = vi.fn().mockResolvedValue({});
+  const { renderer, el, dispose } = mountRenderer({ toolProvider: () => ({ read, save }) });
+  const each = '@Each([1,2],"x",@Each([8,9],"x",x))';
+  const args = `{n: @Count([a,b]), values: ${each}, withNull: @Count([a,b,null])}`;
+  try {
+    renderer.replace(`root = Stack([TextContent("n="+@Count([a,b])+"/"+$n),Button("Go",@Run(write))])
+$n = @Count([a,b])
+$values = ${each}
+a = 1
+fetch = Query("read", ${args})
+write = Mutation("save", ${args})`);
+    const expected = { n: 1, values: [[8,9],[8,9]], withNull: 2 };
+    expect(renderer.state).toMatchObject({ $n: 1, $values: expected.values });
+    expect(el.querySelector(".openui-content")?.textContent).toBe("n=1/1Go");
+    el.querySelector("button")!.click();
+    await flush();
+    expect(read).toHaveBeenCalledExactlyOnceWith(expected);
+    expect(save).toHaveBeenCalledExactlyOnceWith(expected);
+  } finally { dispose(); }
+});

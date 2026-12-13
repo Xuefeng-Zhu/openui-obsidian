@@ -1,13 +1,12 @@
-import { Text } from "@codemirror/state";
 import { parseExpression, split, tokenize, walkAST, type ParseResult } from "@openuidev/lang-core";
-import { joinBranches } from "./source";
-import { markdownFences, openUIFenceTags } from "../fence";
+import { programBody, joinBranches } from "./source";
 
-const [openArray, comma, closeArray] = tokenize("[,]");
+const [openArray, comma, closeArray, openCall, closeCall, openObject, closeObject] = tokenize("[,](){}");
+const pairs = new Map([[openArray.t, closeArray.t], [openCall.t, closeCall.t], [openObject.t, closeObject.t]]);
+const closers = new Set(pairs.values());
 const [newline, eof] = tokenize("\n");
 const [nullLiteral, colon, dot] = tokenize("null : .");
 const memberKeys = new Set(tokenize('name Name $name "key" 1').slice(0, -1).map(({ t }) => t));
-const endMarker = { ...tokenize("0")[0], v: Infinity };
 type Token = ReturnType<typeof tokenize>[number];
 
 function completeExpression(tokens: Token[]): boolean {
@@ -16,11 +15,20 @@ function completeExpression(tokens: Token[]): boolean {
     return false;
   }
 
-  // An array with a trailing marker exposes unconsumed tokens because Core parses each item.
-  const wrapped = parseExpression([openArray, ...tokens, comma, endMarker, closeArray]);
-  if (wrapped.k !== "Arr" || wrapped.els.length !== 2) return false;
-  const [expression, end] = wrapped.els;
-  if (end.k !== "Num" || end.v !== endMarker.v) return false;
+  // A generated edit must be balanced and contain exactly one expression.
+  // Core's single-expression parser silently ignores trailing tokens. Its
+  // list parser consumes every item, including whitespace-separated items.
+  const stack: Token["t"][] = [];
+  for (const { t } of tokens) {
+    const closing = pairs.get(t);
+    if (closing !== undefined) stack.push(closing);
+    else if (closers.has(t) && stack.pop() !== t) return false;
+    else if (t === comma.t && !stack.length) return false;
+  }
+  if (stack.length) return false;
+  const list = parseExpression([openArray, ...tokens, closeArray]);
+  if (list.k !== "Arr" || list.els.length !== 1) return false;
+  const [expression] = list.els;
 
   // Core recovers missing operands as null and tolerates missing colons. Check
   // that every null and object or ternary separator came from the source.
@@ -33,19 +41,6 @@ function completeExpression(tokens: Token[]): boolean {
   });
   return nulls === tokens.filter(({ t }) => t === nullLiteral.t).length &&
     colons === tokens.filter(({ t }) => t === colon.t).length;
-}
-
-function patchBody(patch: string) {
-  const doc = Text.of(patch.split(/\r?\n/));
-  const fences = [...markdownFences(doc)];
-  const last = fences.at(-1);
-  // The Markdown scanner only yields closed fences. A later opener is still part of the reply.
-  if (last && /^ {0,3}(?:`{3,}|~{3,})[ \t]*(?:openui(?:-lang)?)?[ \t]*$/m.test(doc.sliceString(last.to))) return;
-  const openUI = fences.filter(({ tag }) => !tag || openUIFenceTags.some((known) => tag === known));
-  if (openUI.length) return openUI.map(({ source }) => source).join("\n");
-  const [fence] = fences;
-  if (fence?.from === 0 && fence.to === doc.length && fence.tag !== "openui-js") return fence.source;
-  return patch;
 }
 
 // In addition to the UI entry, tools and state declarations are independent
@@ -62,7 +57,7 @@ function mergeBody(original: string, patch: string) {
     }
     return statements.length;
   }
-  apply(original, false);
+  apply(programBody(original), false);
   if (!apply(patch, true)) return original;
 
   const keep = new Set<string>();
@@ -81,11 +76,11 @@ function mergeBody(original: string, patch: string) {
 }
 
 export function mergeStatements(original: string, patch: string) {
-  return mergeBody(original, patchBody(patch) ?? patch);
+  return mergeBody(original, programBody(patch));
 }
 
 export function mergeGeneratedPatch(original: string, patch: string, parse: (source: string) => ParseResult) {
-  const reply = patchBody(patch.trim());
+  const reply = programBody(patch.trim(), true);
   if (reply === undefined) return { error: "unfinished statement" };
   const body = joinBranches(reply);
   const tokens = tokenize(body);

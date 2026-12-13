@@ -1,27 +1,32 @@
-import { ACTION_STEPS, createParser, createStreamingParser, evaluate, type Library, type OpenUIError } from "@openuidev/lang-core";
+import { ACTION_STEPS, createParser, createStreamingParser, evaluate, type Library, type OpenUIError, type ParseResult } from "@openuidev/lang-core";
 import {
   createRendererRuntime,
   type RendererOptions, type RendererRuntime, type RendererTree, type RendererView, type TriggerAction,
 } from "@openuidev/lang-core/runtime";
-import { displayTree } from "./expressions";
-import { joinBranches, settledSource } from "./source";
+import { displayTree, prepareExpressions } from "./expressions";
+import { joinBranches, programBody, settledSource, streamingSource } from "./source";
 import { defaultLibrary } from "./library";
 import { createToolAdapter, hasCurrentRead, type DispatchTool } from "./tool-adapter";
 
 export function createProgramParser(library: Library = defaultLibrary) {
   const schema = library.toJSONSchema();
   const parser = createParser(schema, library.root);
+  const parse = (source: string) => {
+    const program = joinBranches(programBody(source));
+    return prepareExpressions(parser.parse(program), program);
+  };
   return {
-    parse: (source: string) => parser.parse(joinBranches(source)),
+    parse,
     stream() {
       const stream = createStreamingParser(schema, library.root);
       let source = "";
       return {
         push(chunk: string) {
           source += chunk;
-          return stream.set(joinBranches(source));
+          const program = streamingSource(joinBranches(programBody(source)));
+          return prepareExpressions(stream.set(program), program);
         },
-        end: () => parser.parse(joinBranches(source)),
+        end: () => parse(source),
       };
     },
   };
@@ -52,6 +57,7 @@ export class ProgramSession {
   private readonly waitingTools = new Set<(cancel: boolean) => void>();
   private source = "";
   private program = "";
+  private batchResult?: ParseResult;
   private streaming = false;
   private queued = false;
   private mounted = false;
@@ -69,8 +75,15 @@ export class ProgramSession {
   replace(source: string, streaming = false) {
     if (this.source !== source || this.streaming !== streaming) this.revision++;
     this.source = source;
-    const program = joinBranches(source);
-    this.program = streaming ? program : settledSource(program);
+    // Let Core decode framed messages before interpreting any DSL.
+    const framed = /^\]\]>openui:/m.test(source);
+    const program = joinBranches(framed ? source : programBody(source));
+    const prepared = streaming || framed
+      ? { source: framed ? program : streamingSource(program), closedTail: false }
+      : settledSource(program);
+    this.program = prepared.source;
+    // Retain Core's incomplete metadata and partial flags on a moved tail.
+    this.batchResult = prepared.closedTail ? createProgramParser(this.options.library).parse(source) : undefined;
     this.streaming = streaming;
     this.render();
   }
@@ -78,7 +91,7 @@ export class ProgramSession {
   push(chunk: string) { this.replace(this.source + chunk, true); }
   end() { this.replace(this.source); }
   get state() { return this.frame?.view.store.getSnapshot() ?? {}; }
-  get parseResult() { return this.runtime.getParseResult(); }
+  get parseResult() { return this.batchResult ?? this.runtime.getParseResult(); }
 
   setLibrary(library: Library) {
     if (this.disposed || this.options.library === library) return;
@@ -87,6 +100,7 @@ export class ProgramSession {
       this.initialState = () => state;
     }
     this.options.library = library;
+    if (this.batchResult) this.batchResult = createProgramParser(library).parse(this.source);
     this.restart();
   }
 
@@ -140,7 +154,9 @@ export class ProgramSession {
       initialState: () => this.mounted ? undefined : this.initialState?.(),
       toolProvider: () => this.guardProvider(this.tools.provider() ?? this.options.toolProvider?.()),
       callbacks: () => {
-        const callbacks = this.options.callbacks?.() ?? {};
+        const callbacks = { ...this.options.callbacks?.() };
+        const { onParseResult } = callbacks;
+        if (onParseResult && this.batchResult) callbacks.onParseResult = () => onParseResult(this.parseResult);
         const { onError } = callbacks;
         return this.options.dispatchTool && onError
           ? { ...callbacks, onError: (errors) => onError(errors.map(this.publicError)) } : callbacks;
@@ -231,6 +247,8 @@ export class ProgramSession {
     if (this.disposed) return;
     this.queued = false;
     const { view } = this.runtime.render(this.program, this.streaming);
+    const result = this.runtime.getParseResult();
+    if (result) prepareExpressions(result, this.program);
     this.blocked = view.isStreaming;
     const queries = this.tools.attach(view);
     if (this.streaming) queries.pausePolling();
@@ -247,6 +265,8 @@ export class ProgramSession {
     const current = this.runtime.render(this.program, this.streaming);
     if (!this.blocked) for (const finish of this.waitingTools) finish(false);
     if (this.rawFrame === current) return;
+    // Deliver diagnostics for the initialized frame that will actually be drawn.
+    this.runtime.commit();
     this.rawFrame = current;
     const tree = displayTree(current.tree, current.view, this.parseResult,
       this.options.library ?? defaultLibrary);

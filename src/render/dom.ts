@@ -108,7 +108,7 @@ export class KeyedList<T> {
     private readonly mount: (value: T) => Item<T>,
   ) {}
 
-  update(values: readonly T[]) {
+  update(values: readonly T[], retainOnFailure = false) {
     const duplicates = new Map<string, number>();
     const entries = new Map<string, Item<T>>();
     for (const [index, value] of values.entries()) {
@@ -118,6 +118,11 @@ export class KeyedList<T> {
       const id = JSON.stringify([key, occurrence]);
       const item = this.entries.get(id) ?? this.mount(value);
       item.update(value);
+      // A failed replacement must not evict the last working root.
+      if (retainOnFailure && !item.el && !this.entries.has(id)) {
+        item.dispose?.();
+        return;
+      }
       entries.set(id, item);
     }
 
@@ -148,6 +153,7 @@ export interface DomHost {
   document: Document;
   view: RendererView;
   create(element: ElementNode): DomNode;
+  pageFields: FormScope["values"];
   registerForm(form: FormScope): void;
   report(error: OpenUIError): void;
 }

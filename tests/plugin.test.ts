@@ -1113,6 +1113,68 @@ describe("streaming into a Markdown editor", () => {
     };
   }
 
+  it("keeps both inputs through a delayed draft host swap and final undo grouping", async () => {
+    const { plugin, app, process } = await loadPlugin();
+    plugin.updateSettings({ apiKey: "test-only", renderThrottleMs: 0 });
+    const path = "Growing.md";
+    const { editor, note } = await openEditor(app, path, "");
+    const network = provider();
+    const task = plugin.noteStreams.start(...[editor, note, "Build"] as unknown as Parameters<typeof plugin.noteStreams.start>);
+    await vi.waitFor(() => expect(network.request).toHaveBeenCalledOnce());
+    const source = 'root = Stack([bound,local,extra])\n$x = "init"\nbound = Input("Name",null,null,null,$x)\nlocal = Input("Note")\n';
+    network.send(source);
+    await vi.waitFor(() => expect(editor.getValue()).toContain(source));
+    const first = container();
+    const ctx = context(path, 0, "preview", editor.getValue());
+    process(source, first, ctx);
+    const [bound, local] = first.querySelectorAll("input");
+    enter(bound, "changed");
+    enter(local, "local");
+    local.focus();
+    local.setSelectionRange(1, 3);
+    first.remove();
+    ctx.owner.unload();
+    await flush();
+    const extra = 'extra = TextContent("Added")';
+    network.send(extra);
+    await vi.waitFor(() => expect(editor.getValue()).toContain(extra));
+    const replacement = container();
+    process(source + extra, replacement, context(path, 0, "preview", editor.getValue()));
+    expect(replacement.querySelector("input")).toBe(bound);
+    expect(document.activeElement).toBe(local);
+    network.finish();
+    await task;
+    expect([...replacement.querySelectorAll("input")].map(field => field.value)).toEqual(["changed", "local"]);
+    expect([local.selectionStart, local.selectionEnd]).toEqual([1, 3]);
+    expect(editor.undo()).toBe(true);
+    expect(editor.getValue()).toBe("");
+  });
+
+  it("restores an unbound field across source mode, a patch and undo", async () => {
+    const { plugin, app, process } = await loadPlugin();
+    const path = "Transient.md";
+    const source = 'root = Stack([Input("note"),label])\nlabel = TextContent("Original")';
+    const { editor, note } = await openEditor(app, path, "```openui\n" + source + "\n```\n");
+    const mount = (code: string) => {
+      const el = container();
+      const ctx = context(path, 0, "preview", editor.getValue());
+      process(code, el, ctx);
+      return { input: el.querySelector("input")!, owner: ctx.owner };
+    };
+    const first = mount(source);
+    enter(first.input, "local");
+    first.owner.unload();
+    await flush();
+    editor.setCursor({ line: 1, ch: 0 });
+    const args = [editor, note] as unknown as Parameters<typeof plugin.noteStreams.editTarget>;
+    plugin.noteStreams.applyPatch(plugin.noteStreams.editTarget(...args)!, 'label = TextContent("Changed")');
+    const second = mount(source.replace("Original", "Changed"));
+    expect(second.input.value).toBe("local");
+    second.owner.unload();
+    expect(editor.undo()).toBe(true);
+    expect(mount(source).input.value).toBe("local");
+  });
+
   it("keeps the live preview controls and open sections through editor changes and a host replacement", async () => {
     const { app, process } = await loadPlugin();
     const path = "Preview.md";
@@ -1594,4 +1656,62 @@ describe("recorded OpenUI streams", () => {
     await vi.waitFor(() => expect(blocks[2].textContent).toContain("Created Launch plan.md"));
     expect(await app.vault.read(app.vault.getFileByPath("Launch plan.md")!)).toContain("Plan the release");
   });
+});
+
+it.each([true, false])("reports initialized runtime errors once and clears them on repair (stream %s)", async streaming => {
+  const { plugin } = await loadPlugin();
+  plugin.api.registerFunction("Percent", {
+    params: z.object({ n: z.number() }), returns: z.string(), description: "Format a percentage.",
+    fn: ({ n }) => n + "%",
+  });
+  const onError = vi.fn();
+  const renderer = plugin.createRenderer(container(), plugin, "Errors.md", { callbacks: () => ({ onError }) });
+  const source = '$n = "bad"\nroot = TextContent("val:" + @Percent($n))';
+  if (streaming) {
+    renderer.push(source);
+    expect(onError).not.toHaveBeenCalled();
+    renderer.end();
+  } else renderer.replace(source);
+  renderer.replace(source);
+  await flush();
+  expect(onError.mock.calls).toEqual([[[expect.objectContaining({ code: "runtime-error" })]]]);
+  renderer.replace(source.replace('"bad"', "3"));
+  expect(onError).toHaveBeenLastCalledWith([]);
+});
+
+it("rejects reserved actions and reports failed component setup until repaired", async () => {
+  const { plugin, process } = await loadPlugin();
+  for (const word of ["null", "true", "false"]) expect(() => plugin.api.registerAction(word, vi.fn())).toThrow(word);
+  expect(() => plugin.api.registerComponent("InventorySlot", {
+    props: z.string() as never, description: "Broken", render() {},
+  })).toThrow("InventorySlot");
+  expect(document.querySelector(".notice")?.textContent).toContain("InventorySlot");
+  const el = container();
+  process('root = InventorySlot("Kit")', el, context("Setup.md", 0));
+  expect(el.querySelector("details")?.textContent).toContain("Zod object schema");
+  plugin.api.registerComponent("InventorySlot", {
+    props: z.object({ item: z.string(), quantity: z.number().int().default(1) }), description: "Inventory",
+    render({ el }, { item, quantity }) { el.setText(item + " x" + quantity); },
+  });
+  expect(el.querySelector(".openui-content")?.textContent).toBe("Kit x1");
+  expect(el.querySelector("details")?.hidden).toBe(true);
+});
+
+it("keeps the last good root across a failed extension replacement", async () => {
+  const { plugin } = await loadPlugin();
+  plugin.api.registerComponent("BrokenRoot", {
+    props: z.object({}), description: "Broken", render() { throw new Error("Unavailable"); },
+  });
+  const el = container();
+  const onError = vi.fn();
+  const renderer = plugin.createRenderer(el, plugin, "Root.md", { callbacks: () => ({ onError }) });
+  renderer.replace('root = TextContent("OK")');
+  const good = el.querySelector('[data-component="TextContent"]')!;
+  renderer.replace("root = BrokenRoot()");
+  renderer.replace("root = BrokenRoot()");
+  expect(good.isConnected).toBe(true);
+  expect(onError).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ code: "render-error" })]);
+  renderer.replace('root = TextContent("fixed")');
+  expect(good.textContent).toBe("fixed");
+  expect(onError).toHaveBeenLastCalledWith([]);
 });

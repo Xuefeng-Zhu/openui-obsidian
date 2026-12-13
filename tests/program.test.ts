@@ -88,3 +88,22 @@ describe("statement boundaries", () => {
     } finally { session.dispose(); }
   });
 });
+
+it.each([
+  ['```openui\nroot = TextContent("new")\n```\nroot = TextContent("old")\n', "new"],
+  ['$x="old"\nroot = TextContent($y)\n$y=$x+"!"\n$x="new', "new!"],
+])("settles mounted splits with batch defaults and metadata for %s", (source, expected) => {
+  const batch = createProgramParser().parse(source);
+  for (let cut = 1; cut < source.length; cut++) {
+    let text: unknown;
+    const session = new ProgramSession({ draw: ({ tree }) => { text = tree.root?.props.text; } });
+    try {
+      session.push(source.slice(0, cut));
+      session.push(source.slice(cut));
+      session.end();
+      expect(text).toBe(expected);
+      expect(session.state).toEqual(batch.stateDeclarations);
+      expect(session.parseResult).toEqual(batch);
+    } finally { session.dispose(); }
+  }
+});

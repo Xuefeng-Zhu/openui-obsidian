@@ -15,7 +15,7 @@ export interface ComponentContext {
   streaming: boolean;
   /** Read a field and write through to its binding or nearest form. */
   bindField<T = unknown>(name: string, value?: T): StateField<InferStateFieldValue<T>>;
-  /** Dispatch in the nearest form. Use submit for primary-button validation. */
+  /** Dispatch in the nearest form. Set submit to false for a non-submitting control. */
   dispatchAction(label: string, action?: unknown, options?: { submit?: boolean }): Promise<void>;
 }
 
@@ -61,7 +61,11 @@ export class ExtensionRegistry {
   private readonly tools = new Map<string, Registration>();
   private active?: OpenUILibrary;
 
-  constructor(private readonly changed: () => void) {}
+  private readonly failures = new Map<string, string>();
+
+  constructor(private readonly changed: () => void, private readonly notify?: (message: string) => void) {}
+
+  registrationError(name: string) { return this.failures.get(name); }
 
   readonly api = {
     reactive,
@@ -72,12 +76,33 @@ export class ExtensionRegistry {
       if (!/^[A-Z]/.test(name)) {
         throw new Error("Invalid OpenUI component name " + name + ". Expected an uppercase initial.");
       }
-      for (const key of bindingProps) {
-        if (!Object.hasOwn(props.shape, key)) throw new Error("Unknown OpenUI binding prop " + name + "." + key + ".");
+      try {
+        if (!props?.shape || typeof props.safeParse !== "function" || typeof render !== "function") {
+          throw new Error("Provide a Zod object schema and a render function.");
+        }
+        for (const key of bindingProps) {
+          if (!Object.hasOwn(props.shape, key)) throw new Error("Unknown binding prop " + key + ".");
+        }
+        for (const key of bindingProps) markReactive(props.shape[key]);
+        const component: ComponentRender = (ctx, values, children) => {
+          const resolved = { ...values };
+          for (const key of Object.keys(props.shape)) {
+            if (Object.hasOwn(values, key)) continue;
+            const fallback = z.safeParse(props.shape[key], undefined);
+            if (fallback.success && fallback.data !== undefined) resolved[key] = fallback.data;
+          }
+          render(ctx, resolved as z.infer<T>, children);
+        };
+        const def = defineComponent({ name, props, description, component });
+        this.failures.delete(name);
+        return this.register(this.components, name, def);
+      } catch (error) {
+        const cause = error instanceof Error ? error.message : String(error);
+        const message = "Could not register OpenUI component " + name + ". " + cause;
+        this.failures.set(name, message);
+        this.notify?.(message);
+        throw new Error(message, { cause: error });
       }
-      for (const key of bindingProps) markReactive(props.shape[key]);
-      const def = defineComponent({ name, props, description, component: render as ComponentRender });
-      return this.register(this.components, name, def);
     },
     registerFunction: <T extends z.ZodObject, R extends z.ZodType | undefined = undefined>(
       name: string, registration: FunctionRegistration<T, R>,
@@ -133,7 +158,7 @@ export class ExtensionRegistry {
 
   private checkName(name: string) {
     if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name) || Object.hasOwn(Object.prototype, name) ||
-      ["Action", "Query", "Mutation"].includes(name)) {
+      ["Action", "Query", "Mutation", "true", "false", "null"].includes(name)) {
       throw new Error("Invalid OpenUI name " + name + ".");
     }
     if (Object.hasOwn(defaultLibrary.components, name) || this.components.has(name) ||

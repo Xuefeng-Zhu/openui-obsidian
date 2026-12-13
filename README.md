@@ -53,7 +53,7 @@ Changes to `$state` are saved per block. Run **OpenUI: Reset OpenUI state in cur
 Place your cursor inside an existing `openui` fence in the note editor.
 
 - **OpenUI: Apply patch to OpenUI block** accepts OpenUI §7 statements. Use `total = TextContent("Updated total")` to replace the named statement in the example above.
-- **OpenUI: Edit OpenUI block with a prompt** sends the current program and your requested change to the configured provider. The block stays live while OpenUI buffers the patch, then applies the completed edit in one undo step.
+- **OpenUI: Edit OpenUI block with a prompt** sends the current program and your requested change to the configured provider. OpenUI buffers the patch and applies the completed edit in one undo step. Live Preview may show the fence source while your cursor is inside it. Move the cursor outside the fence to see the controls again.
 
 Use **OpenUI: Cancel stream into note** to discard a pending generated patch. Changing its target fence in the editor also cancels it.
 

@@ -107,7 +107,7 @@ class Field implements FieldValidation {
       (key, value) => view.setFieldValue(form, this.componentType, key, value));
     const fallback = props.value == null ? defaultValue : undefined;
     this.value = this.state.value ?? (this.state.isReactive ? defaultValue : fallback);
-    scope.form?.values.set(name, { componentType: this.componentType, read: () => this.getValue() });
+    (scope.form?.values ?? this.node.host.pageFields).set(name, { componentType: this.componentType, read: () => this.getValue() });
     return this.value;
   }
 

@@ -27,6 +27,8 @@ class OpenUIBlock extends Component {
   private readonly element: HTMLElement;
   private renderer?: OpenUIRenderer;
   private streaming = false;
+  private draft?: NoteDraft;
+  private draftEdited = false;
   private playback?: AbortController;
   private banner?: HTMLElement;
   private focused?: HTMLElement;
@@ -46,7 +48,14 @@ class OpenUIBlock extends Component {
   onload() {
     const { key, path, legacyKeys } = this.location;
     // Capture the stored state once. In-progress changes already live in this runtime.
-    const initial = this.plugin.settings.persistState ? this.state.get(path, key, legacyKeys) : undefined;
+    const draft = this.plugin.noteStreams.draft;
+    if (draft && this.matchesDraft(draft)) {
+      this.draft = draft;
+      this.location.line = draft.line;
+    }
+    const saved = !this.draft && this.plugin.settings.persistState ? this.state.get(path, key, legacyKeys) : undefined;
+    const local = !this.draft && this.plugin.takePreviewState(this.location);
+    const initial = local ? { ...saved, ...local } : saved;
     this.registerDomEvent(this.element, "focusin", (event) => {
       if (event.target instanceof HTMLElement) this.focused = event.target;
     });
@@ -59,7 +68,8 @@ class OpenUIBlock extends Component {
         onAction: (event) => this.action(event),
         onStateUpdate: (values) => {
           const { path, key } = this.location;
-          if (path && this.plugin.settings.persistState) this.state.set(path, key, values);
+          if (this.draft) this.draftEdited = true;
+          else if (path && this.plugin.settings.persistState) this.state.set(path, key, values);
         },
       }),
     });
@@ -67,7 +77,6 @@ class OpenUIBlock extends Component {
       this.playReplay();
       return;
     }
-    const draft = this.plugin.noteStreams.draft;
     if (draft && this.matchesDraft(draft)) {
       this.source = draft.source;
       this.streaming = true;
@@ -122,7 +131,7 @@ class OpenUIBlock extends Component {
   }
 
   matchesDraft(draft: NoteDraft, source = this.source) {
-    return !this.isReplay && this.location.path === draft.path &&
+    return this.draft === draft || !this.isReplay && this.location.path === draft.path &&
       (this.location.line === undefined ? source.trim() === draft.source.trim() : this.location.line === draft.line);
   }
 
@@ -135,7 +144,21 @@ class OpenUIBlock extends Component {
   }
 
   refreshDraft(draft: NoteDraft, streaming: boolean, publish: boolean) {
-    if (this.matchesDraft(draft)) this.update(publish ? draft.source : this.source, streaming);
+    if (this.draft && this.draft !== draft || !this.matchesDraft(draft)) return;
+    if (!streaming && this.draft === draft) {
+      this.draft = undefined;
+      if (draft.finalKey) this.location.key = draft.finalKey;
+      if (publish && this.draftEdited && this.plugin.settings.persistState && this.renderer) {
+        this.state.set(draft.path, this.location.key, this.renderer.state);
+      }
+      this.draftEdited = false;
+    }
+    if (this.draft === draft) this.location.line = draft.line;
+    if (!publish && !streaming) {
+      this.renderer?.interrupt();
+      return;
+    }
+    this.update(publish ? draft.source : this.source, streaming);
   }
 
   private playReplay() {
@@ -174,7 +197,10 @@ class OpenUIBlock extends Component {
   onunload() {
     this.playback?.abort();
     this.banner?.remove();
-    if (this.renderer) this.plugin.disposeRenderer(this.renderer);
+    if (this.renderer) {
+      if (!this.isReplay && !this.draft) this.plugin.savePreviewState(this.location, this.renderer.state);
+      this.plugin.disposeRenderer(this.renderer);
+    }
     this.renderer = undefined;
     this.focused = undefined;
     this.element.remove();
@@ -194,12 +220,14 @@ class BlockMount extends MarkdownRenderChild {
 
 export default class OpenUIPlugin extends Plugin {
   private readonly blocks = new Map<HTMLElement, OpenUIBlock>();
+  private readonly pendingReleases = new Map<HTMLElement, () => void>();
+  private readonly previews = new Map<string, { location: BlockLocation; fields: Record<string, unknown> }>();
   private readonly renderers = new Set<OpenUIRenderer>();
   private readonly extensions = new ExtensionRegistry(() => {
     if (this.stopped) return;
     for (const renderer of this.renderers) renderer.setLibrary(this.extensions.library);
     this.promptModal?.refresh();
-  });
+  }, message => { new Notice(message); });
   readonly api = this.extensions.api;
   private readonly writeModals = new Set<ConfirmWriteModal>();
   private vaultRefresh?: ReturnType<typeof setTimeout>;
@@ -216,6 +244,12 @@ export default class OpenUIPlugin extends Plugin {
   private replayGallery?: ReplayGallery;
   readonly noteStreams = new NoteStreams(this, (draft, streaming, publish) => {
     for (const block of this.blocks.values()) block.refreshDraft(draft, streaming, publish);
+    if (!this.noteStreams.draft) {
+      for (const [el, release] of this.pendingReleases) {
+        // Allow the final widget replacement to claim the renderer first.
+        queueMicrotask(() => { if (this.pendingReleases.get(el) === release) release(); });
+      }
+    }
   });
 
   get noteEditor(): MarkdownFileInfo | undefined {
@@ -269,6 +303,7 @@ export default class OpenUIPlugin extends Plugin {
     const renderer = new OpenUIRenderer(container, {
       app: this.app, owner, sourcePath, ...options, library: this.extensions.library,
       dispatchTool: this.extensions.dispatchTool,
+      registrationError: name => this.extensions.registrationError(name),
     });
     this.renderers.add(renderer);
     return renderer;
@@ -278,10 +313,32 @@ export default class OpenUIPlugin extends Plugin {
     if (this.renderers.delete(renderer)) renderer.dispose();
   }
 
+  // Keep unbound fields in memory only while the note is open. A preview
+  // can be absent for the entire time the cursor is inside its fence.
+  private previewKey({ path, docId, key }: BlockLocation) { return JSON.stringify([path, docId, key]); }
+
+  savePreviewState(location: BlockLocation, state: Record<string, unknown>) {
+    if (this.stopped || !this.noteStreams.hasEditor(location.path)) return;
+    const fields = Object.fromEntries(Object.entries(state).filter(([key]) => !key.startsWith("$")));
+    if (Object.keys(fields).length) this.previews.set(this.previewKey(location), { location, fields });
+  }
+
+  takePreviewState(location: BlockLocation) {
+    const key = this.previewKey(location);
+    const entry = this.previews.get(key);
+    this.previews.delete(key);
+    return entry?.fields;
+  }
+
+  clearPreviewState(path: string) {
+    for (const [key, entry] of this.previews) if (entry.location.path === path) this.previews.delete(key);
+  }
+
   syncEditor(path: string, update: ViewUpdate) {
     const blocks = [...this.blocks.values()].filter((block) => block.location.path === path);
     const keys = new Map<string, string>();
-    if (blocks.length || (this.settings.persistState && this.state.has(path))) {
+    const previews = [...this.previews.values()].filter(entry => entry.location.path === path);
+    if (blocks.length || previews.length || (this.settings.persistState && this.state.has(path))) {
       const { changes, startState, state: { doc } } = update;
       const before = this.blockKeys(startState.doc.toString());
       const after = this.blockKeys(doc.toString());
@@ -300,6 +357,11 @@ export default class OpenUIPlugin extends Plugin {
         const next = fenceAt(changes.mapPos(from, 1), changes.mapPos(to, -1)) ??
           (replacement?.to === to ? fenceAt(replacement.fromAfter, replacement.toAfter) : undefined);
         if (next?.key.startsWith("fence:") && next.key !== key) keys.set(key, next.key);
+      }
+      for (const { location } of previews) this.previews.delete(this.previewKey(location));
+      for (const entry of previews) {
+        entry.location.key = keys.get(entry.location.key) ?? entry.location.key;
+        this.previews.set(this.previewKey(entry.location), entry);
       }
       if (this.settings.persistState && keys.size) this.state.remap(path, keys);
     }
@@ -473,6 +535,7 @@ export default class OpenUIPlugin extends Plugin {
         if (!path) return false;
         if (!checking) {
           this.state.reset(path);
+          this.clearPreviewState(path);
           for (const block of this.blocks.values()) if (block.location.path === path) block.reset();
         }
         return true;
@@ -493,12 +556,15 @@ export default class OpenUIPlugin extends Plugin {
     for (const modal of this.writeModals) modal.close();
     for (const block of this.blocks.values()) block.unload();
     this.blocks.clear();
+    this.previews.clear();
+    this.pendingReleases.clear();
     for (const renderer of this.renderers) this.disposeRenderer(renderer);
   }
 
   private processBlock(source: string, el: HTMLElement, context: MarkdownPostProcessorContext, replayBlock = false) {
     const location = this.locationOf(source, el, context, replayBlock);
-    const current = this.blocks.get(el);
+    const draft = this.noteStreams.draft;
+    const current = this.pendingReleases.has(el) ? undefined : this.blocks.get(el);
     const hasId = location.key.startsWith("id:");
     const matches = (block: OpenUIBlock | undefined): block is OpenUIBlock => {
       if (!block || block.location.path !== location.path || block.location.docId !== location.docId ||
@@ -510,11 +576,13 @@ export default class OpenUIPlugin extends Plugin {
     let block = matches(current) ? current : undefined;
     if (!block) {
       current?.unload();
-      const detached = Array.from(this.blocks).find(([host, candidate]) => !host.isConnected &&
+      const detached = Array.from(this.blocks).find(([host, candidate]) => (!host.isConnected || this.pendingReleases.has(host)) &&
         host.ownerDocument === el.ownerDocument && matches(candidate) &&
-        (hasId || (location.line !== undefined && candidate.location.line === location.line)));
+        (hasId || (location.line !== undefined && candidate.location.line === location.line) ||
+          (draft && candidate.matchesDraft(draft) && source.trim() === draft.source.trim())));
       if (detached) {
         this.blocks.delete(detached[0]);
+        this.pendingReleases.delete(detached[0]);
         block = detached[1];
         block.reattach(el);
       } else block = new OpenUIBlock(el, this, location, this.state, source, replayBlock);
@@ -522,17 +590,20 @@ export default class OpenUIPlugin extends Plugin {
       this.blocks.set(el, mounted);
       context.addChild(new BlockMount(el, mounted, () => {
         const release = () => {
+          this.pendingReleases.delete(el);
           if (this.blocks.get(el) !== mounted) return;
           this.blocks.delete(el);
           mounted.unload();
         };
         // A preview update can replace its host and unload the old child in either order.
-        if (el.isConnected || this.stopped) release();
+        const active = this.noteStreams.draft;
+        if (!this.stopped && active && mounted.matchesDraft(active) && this.blocks.get(el) === mounted) {
+          this.pendingReleases.set(el, release);
+        } else if (el.isConnected || this.stopped) release();
         else queueMicrotask(release);
       }));
     }
     if (location.line !== undefined) block.location.line = location.line;
-    const draft = this.noteStreams.draft;
     if (draft && block.matchesDraft(draft, source)) block.update(draft.source, true);
     else block.update(source);
   }
@@ -558,7 +629,7 @@ export default class OpenUIPlugin extends Plugin {
     return { path, docId, key: "source:" + hash + ":" + index };
   }
 
-  private blockKeys(note: string) {
+  blockKeys(note: string) {
     if (this.stateIndex?.note !== note) this.stateIndex = { note, keys: indexBlockStateKeys(note) };
     return this.stateIndex.keys;
   }

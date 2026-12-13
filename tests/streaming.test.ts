@@ -273,3 +273,17 @@ it("reports diagnostics again after reset and clears them when streaming resumes
   renderer.end();
   expect(onError).toHaveBeenCalledTimes(2);
 });
+
+it("keeps the prior root mounted while a replacement name grows", () => {
+  const { renderer, el } = mounted = mountRenderer();
+  renderer.push('root = TextContent("old")\n');
+  const root = el.querySelector('[data-component="TextContent"]')!;
+  for (const char of 'root = TextContent("new"') {
+    renderer.push(char);
+    expect(root.isConnected).toBe(true);
+    expect(root.textContent).toBe("old");
+  }
+  renderer.push(")");
+  renderer.end();
+  expect(root.textContent).toBe("new");
+});

@@ -70,7 +70,7 @@ function createNode(host: DomHost, element: ElementNode, library?: Library) {
             (key) => view.getFieldValue(formName, key),
             (key, next) => view.setFieldValue(formName, name, key, next));
           let current = binding.value;
-          scope.form?.values.set(field, { componentType: name, read: () => current });
+          (scope.form?.values ?? host.pageFields).set(field, { componentType: name, read: () => current });
           return {
             ...binding,
             setValue(next) {
@@ -95,6 +95,7 @@ export interface RendererOptions extends Omit<ProgramOptions, "draw"> {
   app: App;
   owner: Component;
   sourcePath: string;
+  registrationError?(name: string): string | undefined;
 }
 
 export class OpenUIRenderer {
@@ -116,7 +117,7 @@ export class OpenUIRenderer {
   private interrupted = false;
   private programErrors: OpenUIError[] = [];
   private renderErrors: OpenUIError[] = [];
-  private diagnosticsKey = "";
+  private diagnosticsKey = "[]";
 
   constructor(container: HTMLElement, private readonly options: RendererOptions) {
     this.mount = container.createDiv("openui-block");
@@ -184,6 +185,7 @@ export class OpenUIRenderer {
       get sourcePath() { return options.sourcePath; },
       document: container.ownerDocument,
       get view(): RendererView { return renderer.frame!.view; },
+      pageFields: new Map(),
       registerForm: (form) => this.forms.set(form.name, form),
       report: (error) => this.renderErrors.push(error),
       create: (element) => createNode(this.host, element, this.options.library),
@@ -204,14 +206,21 @@ export class OpenUIRenderer {
         onAction: (event) => {
           const handler = options.callbacks?.().onAction;
           const name = event.formName;
-          if (!name) return handler?.(event);
-          const fields = this.forms.get(name)?.values ?? [];
+          const fields = name ? this.forms.get(name)?.values ?? [] : this.host.pageFields;
           const payload = Object.fromEntries([...fields].map(([key, field]) =>
             [key, { componentType: field.componentType, value: field.read() }]));
-          handler?.({ ...event, formState: { [name]: payload } });
+          const formState = name ? { [name]: payload } : {
+            ...Object.fromEntries(Object.entries(this.state).filter(([key]) => key.startsWith("$"))),
+            ...payload,
+          };
+          handler?.({ ...event, formState });
         },
         onError: (errors) => {
-          this.programErrors = errors;
+          this.programErrors = errors.map(error => {
+            const reason = error.code === "unknown-component" && error.component &&
+              options.registrationError?.(error.component);
+            return reason ? { ...error, message: reason } : error;
+          });
         },
       }),
       draw: (frame) => this.draw(frame),
@@ -288,7 +297,8 @@ export class OpenUIRenderer {
     const { tree, view } = frame;
     this.renderErrors = [];
     this.forms.clear();
-    this.root.update(tree.root ? [tree.root] : []);
+    this.host.pageFields.clear();
+    this.root.update(tree.root ? [tree.root] : [], true);
     this.showDiagnostics(view.isStreaming ? this.programErrors : [...this.programErrors, ...this.renderErrors]);
     const { __openui_errors: errors, __openui_refetching: refetching } = view.queryManager.getSnapshot();
     this.failureItems.update(errors.filter(({ source }) => source === "query" || source === "mutation")

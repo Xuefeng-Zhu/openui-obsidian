@@ -51,3 +51,11 @@ it("scopes nested Each iterators to their own template", () => {
     expect(el.querySelector(".openui-content")?.textContent).toBe("8,9,8,9");
   } finally { dispose(); }
 });
+
+it("keeps component members opaque after list selection", () => {
+  const { el, renderer, dispose } = mountRenderer();
+  try {
+    renderer.replace('root = TextContent("[" + @First([a]).typeName + "]")\na = TextContent("A")');
+    expect(el.querySelector(".openui-content")?.textContent).toBe("[]");
+  } finally { dispose(); }
+});

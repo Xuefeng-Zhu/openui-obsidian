@@ -12,6 +12,7 @@ export interface NoteDraft {
   path: string;
   line: number;
   source: string;
+  finalKey?: string;
 }
 
 const draftAnnotations = [Transaction.addToHistory.of(false), Transaction.userEvent.of("openui.draft")];
@@ -36,6 +37,7 @@ interface EditTarget extends OpenUIFence {
 
 export class NoteStreams {
   private active?: DraftRange;
+  private finishing?: NoteDraft;
   private edit?: { target: EditTarget; controller: AbortController };
   private readonly editors = new Set<EditorView>();
   readonly extension = this.listenToEditors();
@@ -45,8 +47,12 @@ export class NoteStreams {
     private readonly refresh: (draft: NoteDraft, streaming: boolean, publish: boolean) => void,
   ) {}
 
-  get draft(): NoteDraft | undefined { return this.active; }
+  get draft(): NoteDraft | undefined { return this.active ?? this.finishing; }
   get running() { return !!(this.active || this.edit); }
+
+  hasEditor(path: string) {
+    return [...this.editors].some(view => view.state.field(editorInfoField, false)?.file?.path === path);
+  }
 
   private editorView(editor: Editor) {
     return [...this.editors].find((view) => view.state.field(editorInfoField, false)?.editor === editor);
@@ -226,6 +232,9 @@ export class NoteStreams {
       this.refresh(draft, false, false);
       return;
     }
+    // The final undo-group dispatch can itself unload and recreate the
+    // preview. Keep the draft addressable without tracking it as a user edit.
+    this.finishing = draft;
     try {
       const before = editor.state;
       const remove = before.update({
@@ -244,7 +253,11 @@ export class NoteStreams {
     } catch {
       new Notice("OpenUI could not group the streamed block into one undo step.");
     } finally {
-      if (commit) this.refresh(draft, false, true);
+      this.finishing = undefined;
+      if (commit) {
+        draft.finalKey = this.plugin.blockKeys(editor.state.doc.toString()).get(draft.line)?.key;
+        this.refresh(draft, false, true);
+      } else this.refresh(draft, false, false);
     }
   }
 
@@ -305,6 +318,8 @@ export class NoteStreams {
 
       destroy() {
         manager.editors.delete(this.view);
+        const path = this.view.state.field(editorInfoField, false)?.file?.path;
+        if (path && !manager.hasEditor(path)) manager.plugin.clearPreviewState(path);
         if (manager.active?.editor === this.view) manager.interrupt(manager.active);
         if (manager.edit?.target.editor === this.view) manager.cancel();
       }

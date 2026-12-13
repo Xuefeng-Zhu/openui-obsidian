@@ -139,3 +139,27 @@ write = Mutation("save", {title: $title})`);
     expect(save.mock.calls).toEqual([[{ title: "first" }], [{ title: "corrected" }]]);
   } finally { dispose(); }
 });
+
+it.each(["primary", "secondary", "tertiary"])("validates %s sends and separates page and named fields", async (variant) => {
+  const onAction = vi.fn();
+  const { renderer, el, dispose } = mountRenderer({ callbacks: () => ({ onAction }) });
+  try {
+    renderer.replace(`root = Stack([contact, Input("name",null,null,null,$alias), Button("Page")])
+$alias = "before"
+contact = Form("f", Buttons([Button("Send", @ToAssistant("send"), "${variant}")]), [FormControl("Name", Input("name",null,null,{required:true}))])`);
+    const [inside, outside] = el.querySelectorAll("input");
+    const [send, page] = el.querySelectorAll("button");
+    send.click();
+    expect(inside.getAttribute("aria-invalid")).toBe("true");
+    expect(onAction).not.toHaveBeenCalled();
+    enter(inside, "Ada");
+    enter(outside, "after");
+    await flush();
+    send.click();
+    page.click();
+    expect(onAction.mock.calls.map(([event]) => event.formState)).toEqual([
+      { f: { name: { componentType: "input", value: "Ada" } } },
+      { $alias: "after", name: { componentType: "input", value: "after" } },
+    ]);
+  } finally { dispose(); }
+});
