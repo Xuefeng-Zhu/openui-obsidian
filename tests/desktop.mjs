@@ -60,7 +60,7 @@ async function withWindow(profile, run) {
       page = context.pages().find(matches);
       if (!page) await delay(100);
     }
-    assert.ok(page, "Missing Obsidian window " + suffix);
+    assert.ok(page, "Missing Obsidian vault window");
     page.setDefaultTimeout(15000);
     await run(page);
     await page.evaluate(() => window.electron.remote.app.quit()).catch(() => {});
@@ -91,9 +91,10 @@ test("Obsidian renders Hello and streams, writes and refreshes Project tracker",
         errors.push(message.text());
       }
     });
-    // Confirm trust in the vault window so startup doesn't depend on a
-    // previous Electron process flushing localStorage before it exits.
-    await page.getByRole("button", { name: "Trust author and enable plugins" }).click();
+    // Trust only this disposable vault. Reload in the same process so the
+    // setting is available at startup without waiting for a disk flush.
+    await page.evaluate(() => localStorage.setItem("enable-plugin-openuidemo", "true"));
+    await page.reload();
     await page.waitForFunction(() => window.app?.workspace?.layoutReady && window.app.plugins.plugins.openui);
     assert.equal(await page.evaluate(() => window.app.vault.adapter.getBasePath()), vault);
     const block = page.locator(".markdown-preview-view:visible .openui-block");
