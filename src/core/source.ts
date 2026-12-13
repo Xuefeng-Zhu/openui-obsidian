@@ -10,7 +10,11 @@ export function joinBranches(source: string) {
   let afterColon = false;
   for (const token of tokenize(source)) {
     if (token.t === newline.t) {
-      if (afterColon && token.start !== undefined) chars[token.start] = " ";
+      // A prose introduction can end in a colon. Core recognizes Markdown
+      // fences only at the start of a line, including after indentation.
+      if (afterColon && token.start !== undefined && !/^[ \t]*```/.test(source.slice(token.start + 1))) {
+        chars[token.start] = " ";
+      }
     } else afterColon = token.t === colon.t;
   }
   return chars.join("");
