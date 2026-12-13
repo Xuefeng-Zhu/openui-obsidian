@@ -30,8 +30,8 @@ test("a blank vault contains only the release assets", async (t) => {
   }
 });
 
-// Use a separate Linux profile for both the starter window and the vault window.
-async function withWindow(profile, suffix, run) {
+// Use a separate Linux profile for the temporary vault.
+async function withWindow(profile, run) {
   const child = spawn(process.env.OBSIDIAN_BIN, ["--user-data-dir=" + profile, "--remote-debugging-port=0"], {
     env: { ...process.env, XDG_CONFIG_HOME: join(profile, "..") },
     stdio: ["ignore", "inherit", "pipe"],
@@ -54,7 +54,7 @@ async function withWindow(profile, suffix, run) {
     assert.equal(typeof url, "string", "Obsidian did not start its debugging endpoint");
     browser = await chromium.connectOverCDP(url);
     const context = browser.contexts()[0];
-    const matches = page => page.url().endsWith(suffix);
+    const matches = page => page.url().endsWith("/index.html");
     let page;
     for (let i = 0; i < 200 && !page; i++) {
       page = context.pages().find(matches);
@@ -79,15 +79,11 @@ test("Obsidian renders Hello and streams, writes and refreshes Project tracker",
   const profile = join(root, "obsidian");
   await mkdir(profile);
   const vault = await createDemoVault(root);
-  await withWindow(profile, "/starter.html", async page => {
-    // Trust only this test vault in the disposable profile.
-    await page.evaluate(() => localStorage.setItem("enable-plugin-openuidemo", "true"));
-  });
   await writeFile(join(profile, "obsidian.json"), JSON.stringify({
     vaults: { openuidemo: { path: vault, ts: Date.now(), open: true } },
   }));
   await writeFile(join(vault, ".obsidian/community-plugins.json"), '["openui"]');
-  await withWindow(profile, "/index.html", async page => {
+  await withWindow(profile, async page => {
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     page.on("console", message => {
@@ -95,6 +91,9 @@ test("Obsidian renders Hello and streams, writes and refreshes Project tracker",
         errors.push(message.text());
       }
     });
+    // Confirm trust in the vault window so startup doesn't depend on a
+    // previous Electron process flushing localStorage before it exits.
+    await page.getByRole("button", { name: "Trust author and enable plugins" }).click();
     await page.waitForFunction(() => window.app?.workspace?.layoutReady && window.app.plugins.plugins.openui);
     assert.equal(await page.evaluate(() => window.app.vault.adapter.getBasePath()), vault);
     const block = page.locator(".markdown-preview-view:visible .openui-block");
