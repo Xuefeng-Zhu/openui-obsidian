@@ -6,13 +6,13 @@ import type { RendererView } from "@openuidev/lang-core/runtime";
 import { ProgramSession, type ProgramFrame, type ProgramOptions } from "../core/program";
 import type { OpenUILibrary } from "../core/extensions";
 import type { DefaultComponent } from "../core/library";
-import { button, dispatchAction, followUp } from "./actions";
+import { button, dispatchAction, followUp, validateForm } from "./actions";
 import { chart, chartDatum } from "./charts";
 import {
   callout, cardBlock, cardItem, code, entityList, followUps, gallery, heading, icon,
   image, list, listItem, markdown, mediaText, metric, plain, tag, tags,
 } from "./content";
-import { DomNode, KeyedList, attr, noScope, setText, type Builder, type DomHost } from "./dom";
+import { DomNode, KeyedList, attr, noScope, setText, type Builder, type DomHost, type FormScope } from "./dom";
 import { choiceGroup, datePicker, form, formControl, input, select, selectableCards, slider } from "./forms";
 import { accordion, accordionItem, buttons, carouselComponent, modal, separator, stack, steps, stepsItem, tabItem, tabs } from "./layout";
 import { column, editableTable, table } from "./tables";
@@ -69,9 +69,15 @@ function createNode(host: DomHost, element: ElementNode, library?: Library) {
           const binding = resolveStateField<InferStateFieldValue<T>>(field, value, view.store, view.evaluationContext,
             (key) => view.getFieldValue(formName, key),
             (key, next) => view.setFieldValue(formName, name, key, next));
+          let current = binding.value;
+          scope.form?.values.set(field, { componentType: name, read: () => current });
           return {
             ...binding,
-            setValue(next) { if (active) binding.setValue(next); },
+            setValue(next) {
+              if (!active) return;
+              current = next;
+              binding.setValue(next);
+            },
           };
         },
         async dispatchAction(label, action, options) {
@@ -105,7 +111,9 @@ export class OpenUIRenderer {
   private readonly host: DomHost;
   private readonly session: ProgramSession;
   private frame?: ProgramFrame;
+  private readonly forms = new Map<string, FormScope>();
   private externalStatus = "";
+  private interrupted = false;
   private programErrors: OpenUIError[] = [];
   private renderErrors: OpenUIError[] = [];
   private diagnosticsKey = "";
@@ -176,6 +184,7 @@ export class OpenUIRenderer {
       get sourcePath() { return options.sourcePath; },
       document: container.ownerDocument,
       get view(): RendererView { return renderer.frame!.view; },
+      registerForm: (form) => this.forms.set(form.name, form),
       report: (error) => this.renderErrors.push(error),
       create: (element) => createNode(this.host, element, this.options.library),
     };
@@ -186,8 +195,21 @@ export class OpenUIRenderer {
     });
     this.session = new ProgramSession({
       ...options,
+      validateRetry: (name) => {
+        const form = this.forms.get(name);
+        return !!form && validateForm({ form });
+      },
       callbacks: () => ({
         ...options.callbacks?.(),
+        onAction: (event) => {
+          const handler = options.callbacks?.().onAction;
+          const name = event.formName;
+          if (!name) return handler?.(event);
+          const fields = this.forms.get(name)?.values ?? [];
+          const payload = Object.fromEntries([...fields].map(([key, field]) =>
+            [key, { componentType: field.componentType, value: field.read() }]));
+          handler?.({ ...event, formState: { [name]: payload } });
+        },
         onError: (errors) => {
           this.programErrors = errors;
         },
@@ -198,17 +220,32 @@ export class OpenUIRenderer {
 
   setSourcePath(path: string) { this.options.sourcePath = path; }
 
-  replace(source: string, streaming = false) { this.session.replace(source, streaming); }
-  push(chunk: string) { this.session.push(chunk); }
+  replace(source: string, streaming = false) {
+    this.interrupted = false;
+    this.session.replace(source, streaming);
+  }
+  push(chunk: string) { this.interrupted = false; this.session.push(chunk); }
   end() { this.session.end(); }
-  reset() { this.session.reset(); }
+  reset() {
+    this.diagnosticsKey = "";
+    this.programErrors = [];
+    this.session.reset();
+  }
   invalidateQueries() { this.session.invalidateQueries(); }
   setLibrary(library: Library) {
     if (this.options.library === library) return;
+    this.diagnosticsKey = "";
+    this.programErrors = [];
     this.options.library = library;
     this.session.setLibrary(library);
   }
   get state() { return this.session.state; }
+
+  // Keep partial controls gated without announcing an ongoing load.
+  interrupt() {
+    this.interrupted = true;
+    attr(this.content, "aria-busy", null);
+  }
 
   announce(message: string) {
     this.externalStatus = message;
@@ -218,6 +255,7 @@ export class OpenUIRenderer {
   dispose() {
     this.session.dispose();
     this.root.dispose();
+    this.forms.clear();
     this.diagnosticItems.dispose();
     this.failureItems.dispose();
     this.mount.remove();
@@ -249,6 +287,7 @@ export class OpenUIRenderer {
     this.frame = frame;
     const { tree, view } = frame;
     this.renderErrors = [];
+    this.forms.clear();
     this.root.update(tree.root ? [tree.root] : []);
     this.showDiagnostics(view.isStreaming ? this.programErrors : [...this.programErrors, ...this.renderErrors]);
     const { __openui_errors: errors, __openui_refetching: refetching } = view.queryManager.getSnapshot();
@@ -269,7 +308,7 @@ export class OpenUIRenderer {
       completed.length && "Completed: " + completed.join(", "),
     ].filter(Boolean).join(" ");
     setText(this.toolStatus, toolMessage);
-    attr(this.content, "aria-busy", view.isStreaming || tree.isQueryLoading || loading.length ? "true" : null);
+    attr(this.content, "aria-busy", !this.interrupted && (view.isStreaming || tree.isQueryLoading || loading.length) ? "true" : null);
     if (focus?.isConnected && this.host.document.activeElement !== focus && !focus.closest("[hidden]")) {
       focus.focus({ preventScroll: true });
       if ((focus instanceof HTMLInputElement || focus instanceof HTMLTextAreaElement) &&

@@ -228,3 +228,48 @@ describe("Native streaming reconciliation", () => {
     }
   });
 });
+
+it("restores persisted values once and keeps edits as new declarations stream in", async () => {
+  const initial = { $draft: "saved", note: { value: "saved", componentType: "input" } };
+  const { renderer, el } = mounted = mountRenderer({ initialState: () => initial });
+  renderer.replace('root = Stack([Input("draft", null, null, null, $draft), Input("note")])\n$draft = "default"');
+  const [draft, note] = el.querySelectorAll("input");
+  enter(draft, "typed");
+  enter(note, "local");
+  await flush();
+  renderer.push('\n$extra = "later"');
+  renderer.end();
+  expect(renderer.state).toMatchObject({ $draft: "typed", note: { value: "local" }, $extra: "later" });
+  expect(draft.value).toBe("typed");
+  expect(note.value).toBe("local");
+});
+
+it("preserves records with a value key through Set and Reset", async () => {
+  const { renderer, el } = mounted = mountRenderer();
+  renderer.replace(`$record = {value:"listed",label:"Ada"}
+root = Stack([out, Button("Set", @Set($record, {value:"other",label:"Jo"})), Button("Reset", @Reset($record))])
+out = TextContent($record.value + "/" + $record.label)`);
+  const out = el.querySelector('[data-statement="out"]')!;
+  const [set, reset] = el.querySelectorAll("button");
+  expect(out.textContent).toBe("listed/Ada");
+  set.click();
+  await flush();
+  expect(out.textContent).toBe("other/Jo");
+  reset.click();
+  await flush();
+  expect(out.textContent).toBe("listed/Ada");
+});
+
+it("reports diagnostics again after reset and clears them when streaming resumes", () => {
+  const onError = vi.fn();
+  const { renderer } = mounted = mountRenderer({ callbacks: () => ({ onError }) });
+  renderer.replace("root = MissingWidget()");
+  expect(onError.mock.calls[0][0]).toContainEqual(expect.objectContaining({ code: "unknown-component" }));
+  onError.mockClear();
+  renderer.reset();
+  expect(onError).toHaveBeenCalledOnce();
+  renderer.replace('root = TextContent("ok")', true);
+  expect(onError).toHaveBeenLastCalledWith([]);
+  renderer.end();
+  expect(onError).toHaveBeenCalledTimes(2);
+});

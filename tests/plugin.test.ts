@@ -928,7 +928,7 @@ describe("OpenUI chat pane", () => {
     } else {
       expect(status).toBe(outcome === "stop" ? "Stopped" : "Error — Disconnected");
       expect(remember).not.toHaveBeenCalled();
-      expect(busy()).toBe("true");
+      expect(busy()).toBeNull();
     }
   });
 

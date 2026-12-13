@@ -147,7 +147,10 @@ export class ChatView extends ItemView {
       if (this.controller === controller) {
         this.controller = undefined;
         if (completed) remember?.(source);
-        else source = parseMessage(source, { streaming: true }).content;
+        else {
+          renderer.interrupt();
+          source = parseMessage(source, { streaming: true }).content;
+        }
         renderer.announce(status);
         insert.setDisabled(!completed);
         if (!completed && retry) new ButtonComponent(actions).setButtonText("Retry").onClick(retry);

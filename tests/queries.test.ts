@@ -183,3 +183,49 @@ data = Query("lookup", {id: $id}, "Waiting")`);
     }
   });
 });
+
+it.each(["removed", "changed"])("drops a deferred read when its declaration is %s", async (edit) => {
+  let release!: (data: { x: number }) => void;
+  const lookup = vi.fn(() => new Promise<{ x: number }>((resolve) => { release = resolve; }));
+  const detail = vi.fn().mockResolvedValue("ready");
+  const { renderer, dispose } = mountRenderer({ toolProvider: () => ({ lookup, detail }) });
+  try {
+    const source = 'root = TextContent(result)\nfirst = Query("lookup", {}, null)\nresult = Query("detail", {id: first.x}, "…")';
+    renderer.replace(source);
+    renderer.replace(edit === "removed" ? 'root = TextContent("done")' : source.replace("first.x", "first.x + 1"), true);
+    release({ x: 123 });
+    await flush();
+    expect(detail).not.toHaveBeenCalled();
+    renderer.end();
+    await flush();
+    expect(detail.mock.calls).toEqual(edit === "removed" ? [] : [[{ id: 124 }]]);
+  } finally { dispose(); }
+});
+
+it("shows defaults through loading and retains the last success across overlapping reads", async () => {
+  const replies: ((data: { text: string }) => void)[] = [];
+  const read = vi.fn(() => new Promise<{ text: string }>((resolve) => replies.push(resolve)));
+  const { renderer, el, dispose } = mountRenderer({ toolProvider: () => ({ read }) });
+  try {
+    const source = (id: number) => `root = TextContent(q.text)\nq = Query("read", {id:${id}}, {text:"default"})`;
+    const text = () => el.querySelector(".openui-content")?.textContent;
+    renderer.push(source(1));
+    expect(text()).toBe("default");
+    expect(read).not.toHaveBeenCalled();
+    renderer.end();
+    expect(text()).toBe("default");
+    replies[0]({ text: "A" });
+    await flush();
+    expect(text()).toBe("A");
+    renderer.replace(source(2));
+    renderer.replace(source(3));
+    expect(text()).toBe("A");
+    replies[1]({ text: "B" });
+    await flush();
+    expect(text()).toBe("A");
+    replies[2]({ text: "C" });
+    await flush();
+    expect(text()).toBe("C");
+    expect(read).toHaveBeenCalledTimes(3);
+  } finally { dispose(); }
+});

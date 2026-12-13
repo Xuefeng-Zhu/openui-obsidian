@@ -29,3 +29,25 @@ each = Stack(@Each(numbers, "entry", TextContent("Item " + entry)))`);
     dispose();
   }
 });
+
+it("omits unresolved array entries, preserves nulls and hides component members", () => {
+  const { el, renderer, dispose } = mountRenderer();
+  try {
+    renderer.replace(`root = TextContent(@Count([foo,bar,null]) + "[" + a.typeName + "]")
+foo = 1
+a = TextContent("A")`);
+    const content = el.querySelector(".openui-content")!;
+    expect(content.textContent).toBe("2[]");
+    renderer.push("\nbar = 2");
+    renderer.end();
+    expect(content.textContent).toBe("3[]");
+  } finally { dispose(); }
+});
+
+it("scopes nested Each iterators to their own template", () => {
+  const { el, renderer, dispose } = mountRenderer();
+  try {
+    renderer.replace('root = TextContent("" + @Each([1,2],"x",@Each([8,9],"x",x)))');
+    expect(el.querySelector(".openui-content")?.textContent).toBe("8,9,8,9");
+  } finally { dispose(); }
+});

@@ -80,3 +80,62 @@ second = Form("second", Buttons([Button("Send")]), [FormControl("Name", Input("n
     }
   });
 });
+
+it("submits only the current form's fields before and after bound and unbound edits", async () => {
+  const onAction = vi.fn();
+  const { renderer, el, dispose } = mountRenderer({ callbacks: () => ({ onAction }) });
+  try {
+    renderer.replace(`$page = "private"
+$title = "initial"
+root = Stack([a, b])
+a = Form("a", Buttons([Button("Send")]), [FormControl("Title", Input("title", null, null, null, $title)), FormControl("Note", Input("note"))])
+b = Form("b", Buttons([Button("Other")]), [FormControl("Secret", Input("secret"))])`);
+    const [title, note, secret] = el.querySelectorAll("input");
+    const send = el.querySelector<HTMLButtonElement>("form button")!;
+    enter(secret, "private");
+    await flush();
+    send.click();
+    expect(onAction.mock.calls[0][0].formState).toEqual({ a: {
+      title: { value: "initial", componentType: "input" },
+      note: { value: undefined, componentType: "input" },
+    } });
+    enter(title, "edited");
+    enter(note, "local");
+    send.click();
+    expect(onAction.mock.calls[1][0].formState).toEqual({ a: {
+      title: { value: "edited", componentType: "input" },
+      note: { value: "local", componentType: "input" },
+    } });
+  } finally { dispose(); }
+});
+
+it.each(["primary", "secondary"])("validates %s mutation submissions and retries with live values", async (variant) => {
+  const save = vi.fn().mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce("ok");
+  const { renderer, el, dispose } = mountRenderer({ toolProvider: () => ({ save }) });
+  try {
+    renderer.replace(`$title = ""
+root = Form("ticket", Buttons([Button("Save", @Run(write), "${variant}"), Button("Cancel", @Reset($title), "secondary")]), [FormControl("Title", Input("title", null, null, {required: true}, $title))])
+write = Mutation("save", {title: $title})`);
+    const input = el.querySelector("input")!;
+    const [submit, cancel] = el.querySelectorAll<HTMLButtonElement>("form button");
+    submit.click();
+    expect(save).not.toHaveBeenCalled();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    enter(input, "first");
+    submit.click();
+    submit.click();
+    await flush();
+    expect(save).toHaveBeenCalledExactlyOnceWith({ title: "first" });
+    cancel.click();
+    await flush();
+    expect(input.value).toBe("");
+    const retry = el.querySelector<HTMLButtonElement>('[aria-label="Retry mutation write"]')!;
+    retry.click();
+    expect(save).toHaveBeenCalledOnce();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    enter(input, "corrected");
+    retry.click();
+    await flush();
+    expect(save.mock.calls).toEqual([[{ title: "first" }], [{ title: "corrected" }]]);
+  } finally { dispose(); }
+});

@@ -2,8 +2,7 @@ import { EditorSelection, Transaction, type ChangeDesc } from "@codemirror/state
 import { isolateHistory } from "@codemirror/commands";
 import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 import { editorInfoField, Notice, type Editor, type MarkdownFileInfo } from "obsidian";
-import { mergeStatements } from "@openuidev/lang-core";
-import { mergeGeneratedPatch } from "./core/patch";
+import { mergeGeneratedPatch, mergeStatements } from "./core/patch";
 import { fenceFor, fencePadding, findOpenUIFence, type OpenUIFence } from "./fence";
 import { IncompleteCompletion, safeErrorMessage } from "./llm";
 import { streamInBatches } from "./stream";

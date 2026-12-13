@@ -1,11 +1,12 @@
 // @vitest-environment node
 import { isDeepStrictEqual } from "node:util";
 import {
-  createStore, evaluate, evaluateRoot, isElementNode, isReactiveAssign, jsonToOpenUI, mergeStatements,
+  createStore, evaluate, evaluateRoot, isElementNode, isReactiveAssign, jsonToOpenUI,
   parseStructuredRules, validate,
   type ActionStep, type EvaluationContext, type OpenUIError, type ParseResult,
 } from "@openuidev/lang-core";
 import { describe, expect, it } from "vitest";
+import { mergeStatements } from "../../src/core/patch";
 import { createProgramParser } from "../../src/core/program";
 import { cases, fixtureJSON, hasFixture, library, readFixture, spec } from "./fixtures";
 

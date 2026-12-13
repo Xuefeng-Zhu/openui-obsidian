@@ -10,7 +10,7 @@ export const form: Builder = (node) => {
   el.noValidate = true;
   const fields = el.createDiv("openui-fields");
   const buttons = el.createDiv("openui-form-actions");
-  const scope: FormScope = { name: "", fields: new Set() };
+  const scope: FormScope = { name: "", fields: new Set(), values: new Map() };
   const primaryButton = 'button[data-variant="primary"]:not(:disabled)';
   node.on(el, "submit", (event) => {
     event.preventDefault();
@@ -33,6 +33,8 @@ export const form: Builder = (node) => {
     scope.name = text(props.name);
     attr(el, "aria-label", scope.name || "Form");
     scope.fields.clear();
+    scope.values.clear();
+    node.host.registerForm(scope);
     const context = { ...parent, form: scope };
     node.slot(fields, props.fields ?? props.children, context);
     node.slot(buttons, props.buttons, context);
@@ -105,6 +107,7 @@ class Field implements FieldValidation {
       (key, value) => view.setFieldValue(form, this.componentType, key, value));
     const fallback = props.value == null ? defaultValue : undefined;
     this.value = this.state.value ?? (this.state.isReactive ? defaultValue : fallback);
+    scope.form?.values.set(name, { componentType: this.componentType, read: () => this.getValue() });
     return this.value;
   }
 

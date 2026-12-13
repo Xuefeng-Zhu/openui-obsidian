@@ -32,13 +32,32 @@ export function createToolAdapter(dispatch?: DispatchTool) {
 
   return {
     provider: () => handlers,
-    attach(queryManager: QueryManager): QueryLifecycle {
+    attach({ queryManager, evaluationContext, store }: RendererView): QueryLifecycle {
       const existing = lifecycles.get(queryManager);
       if (existing) return existing;
+
+      // Named state is raw data. Only field access should unwrap {value, componentType}.
+      const { getState, resolveRef } = evaluationContext;
+      evaluationContext.getState = (name) => name.startsWith("$") ? store.get(name) : getState(name);
+
+      // Core tracks one previous key. Keep the last settled value visible
+      // when a second argument change overtakes an unfinished refresh.
+      const settled = new Map<string, unknown>();
+      evaluationContext.resolveRef = (id) => {
+        const value = resolveRef(id);
+        if (!queryManager.getCall?.(id)) return value;
+        if (queryManager.isLoading(id)) return settled.has(id) ? settled.get(id) : value;
+        if (!queryManager.getSnapshot().__openui_errors.some((error) => error.statementId === id)) {
+          settled.set(id, value);
+        }
+        return value;
+      };
 
       const { evaluateStatements, registerMutations } = queryManager;
       let last: Parameters<typeof evaluateStatements> | undefined;
       queryManager.evaluateStatements = (statements, context, options) => {
+        const active = new Set(statements.map(({ statementId }) => statementId));
+        for (const id of settled.keys()) if (!active.has(id)) settled.delete(id);
         const extraDeps = options?.extraDeps;
         const queries: typeof statements = dispatch ? statements.map((statement) => ({
           ...statement,
@@ -77,4 +96,16 @@ export function createToolAdapter(dispatch?: DispatchTool) {
       return { ...error, toolName: tool.name, message: error.message.replace(`"${error.toolName}"`, () => `"${tool.name}"`) };
     },
   };
+}
+
+// A dependent fetch can be queued by Core during an edit. By the time the
+// queue drains, commit has installed the final calls (including MCP names).
+export function hasCurrentRead(manager: QueryManager, ids: string[], key: PropertyKey, input: unknown) {
+  const request = key === "callTool" ? input as { name: string; arguments: unknown } :
+    { name: key, arguments: input };
+  return ids.some((id) => {
+    const call = manager.getCall?.(id);
+    return call && call.toolName === request.name &&
+      JSON.stringify(call.args ?? {}) === JSON.stringify(request.arguments);
+  });
 }

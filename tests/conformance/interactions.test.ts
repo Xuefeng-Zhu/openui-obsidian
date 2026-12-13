@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import type { ActionEvent } from "@openuidev/lang-core";
 import { describe, expect, it } from "vitest";
 import { enter, flush, mountRenderer } from "../render-helper";
@@ -65,10 +64,7 @@ describe("OpenUI 1.0 L2 native interactions", () => {
         for (const [key, value] of Object.entries(event)) expect(actual[key] ?? null, `event ${index} ${key}`).toEqual(value);
       });
       for (const [key, value] of Object.entries(expected.state ?? {})) expect(renderer.state[key], key).toEqual(value);
-      if (expected.toolCalls) {
-        const distinctCalls = calls.filter((call, index) => index === 0 || !isDeepStrictEqual(call, calls[index - 1]));
-        expect(distinctCalls).toEqual(expected.toolCalls);
-      }
+      if (expected.toolCalls) expect(calls).toEqual(expected.toolCalls);
     } finally {
       dispose();
     }

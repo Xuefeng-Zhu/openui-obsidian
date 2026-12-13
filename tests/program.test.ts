@@ -38,3 +38,53 @@ describe("program sessions", () => {
     session.dispose();
   });
 });
+
+describe("statement boundaries", () => {
+  it.each([
+    ['root = TextContent("old")\n', 'root = TextContent("new', "old", "new"],
+    ['root = TextContent($label)\n$label = "one"\n', '$label = "two', "one", "two"],
+  ])("protects earlier definitions until completion for %s", (first, last, before, after) => {
+    const parser = createProgramParser();
+    const source = first + last;
+    const expected = parser.parse(source);
+    for (let cut = 1; cut < source.length; cut++) {
+      const stream = parser.stream();
+      stream.push(source.slice(0, cut));
+      stream.push(source.slice(cut));
+      expect(stream.end()).toEqual(expected);
+    }
+    let value: unknown;
+    const session = new ProgramSession({ draw: ({ tree }) => { value = tree.root?.props.text; } });
+    try {
+      session.push(first);
+      expect(value).toBe(before);
+      session.push(last);
+      expect(value).toBe(before);
+      session.end();
+      expect(value).toBe(after);
+      expect(session.parseResult).toEqual(expected);
+      const closed = source + (last.startsWith("root") ? '")' : '"');
+      session.replace(closed);
+      expect(session.parseResult).toEqual(parser.parse(closed));
+    } finally { session.dispose(); }
+  });
+
+  it("keeps the false operand after a top-level colon across every cut", () => {
+    const parser = createProgramParser();
+    const source = 'root = false ? TextContent("yes") :\n  TextContent("no")';
+    const expected = parser.parse(source.replace("\n", " "));
+    expect(parser.parse(source)).toEqual(expected);
+    for (let cut = 1; cut < source.length; cut++) {
+      const stream = parser.stream();
+      stream.push(source.slice(0, cut));
+      expect(stream.push(source.slice(cut))).toEqual(expected);
+      expect(stream.end()).toEqual(expected);
+    }
+    const draw = vi.fn();
+    const session = new ProgramSession({ draw });
+    try {
+      session.replace(source);
+      expect(draw.mock.lastCall?.[0].tree.root.props.text).toBe("no");
+    } finally { session.dispose(); }
+  });
+});

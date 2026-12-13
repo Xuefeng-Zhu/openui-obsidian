@@ -8,7 +8,7 @@ export function actionPlan(value: unknown): ActionPlan | undefined {
   return undefined;
 }
 
-function validateForm(scope: Scope): boolean {
+export function validateForm(scope: Scope): boolean {
   let invalid;
   for (const field of scope.form?.fields ?? []) {
     const error = validate(field.getValue(), field.rules);
@@ -24,8 +24,9 @@ export async function dispatchAction(node: DomNode, scope: Scope, label: string,
   // A plain list of actions is data. It must never be executed as a plan.
   if (node.host.view.isStreaming || (action != null && !plan)) return;
   const submits = !plan || plan.steps.some((step) => step.type === ACTION_STEPS.ToAssistant ||
-    step.type === "custom_action" || (step.type === ACTION_STEPS.Run && step.refType === "mutation"));
-  if (primary && submits && !validateForm(scope)) return;
+    step.type === "custom_action");
+  const writes = plan?.steps.some((step) => step.type === ACTION_STEPS.Run && step.refType === "mutation");
+  if ((writes || (primary && submits)) && !validateForm(scope)) return;
   return node.host.view.triggerAction(label, scope.form?.name, plan);
 }
 

@@ -3,19 +3,25 @@ import {
   createRendererRuntime,
   type RendererOptions, type RendererRuntime, type RendererTree, type RendererView, type TriggerAction,
 } from "@openuidev/lang-core/runtime";
+import { displayTree } from "./expressions";
+import { joinBranches, settledSource } from "./source";
 import { defaultLibrary } from "./library";
-import { createToolAdapter, type DispatchTool } from "./tool-adapter";
+import { createToolAdapter, hasCurrentRead, type DispatchTool } from "./tool-adapter";
 
 export function createProgramParser(library: Library = defaultLibrary) {
   const schema = library.toJSONSchema();
   const parser = createParser(schema, library.root);
   return {
-    parse: (source: string) => parser.parse(source),
+    parse: (source: string) => parser.parse(joinBranches(source)),
     stream() {
       const stream = createStreamingParser(schema, library.root);
+      let source = "";
       return {
-        push: (chunk: string) => stream.push(chunk),
-        end: () => stream.getResult(true),
+        push(chunk: string) {
+          source += chunk;
+          return stream.set(joinBranches(source));
+        },
+        end: () => parser.parse(joinBranches(source)),
       };
     },
   };
@@ -29,6 +35,7 @@ export interface ProgramFrame {
 export interface ProgramOptions extends Omit<RendererOptions, "library"> {
   library?: Library;
   dispatchTool?: DispatchTool;
+  validateRetry?(form: string): boolean;
   draw(frame: ProgramFrame): void;
 }
 
@@ -37,12 +44,14 @@ export class ProgramSession {
   private unsubscribe: () => void;
   private frame?: ProgramFrame;
   private rawFrame?: ProgramFrame;
+  private readonly mutationForms = new Map<string, string>();
   private blocked = false;
   private pendingVaultRefresh = false;
   private revision = 0;
   private lifetime = 0;
   private readonly waitingTools = new Set<(cancel: boolean) => void>();
   private source = "";
+  private program = "";
   private streaming = false;
   private queued = false;
   private mounted = false;
@@ -60,6 +69,8 @@ export class ProgramSession {
   replace(source: string, streaming = false) {
     if (this.source !== source || this.streaming !== streaming) this.revision++;
     this.source = source;
+    const program = joinBranches(source);
+    this.program = streaming ? program : settledSource(program);
     this.streaming = streaming;
     this.render();
   }
@@ -96,7 +107,9 @@ export class ProgramSession {
   retryMutation(statementId: string) {
     const view = this.frame?.view;
     if (this.blocked || !view || view.queryManager.getMutationResult(statementId)?.status !== "error") return;
-    return view.triggerAction("", undefined, {
+    const form = this.mutationForms.get(statementId);
+    if (form !== undefined && this.options.validateRetry?.(form) === false) return;
+    return view.triggerAction("", form, {
       steps: [{ type: ACTION_STEPS.Run, refType: "mutation", statementId }],
     });
   }
@@ -123,7 +136,8 @@ export class ProgramSession {
   private createRuntime() {
     return createRendererRuntime({
       library: this.options.library ?? defaultLibrary,
-      initialState: () => this.initialState?.(),
+      // Replay persisted fields only on mount. Later declarations must respect live edits.
+      initialState: () => this.mounted ? undefined : this.initialState?.(),
       toolProvider: () => this.guardProvider(this.tools.provider() ?? this.options.toolProvider?.()),
       callbacks: () => {
         const callbacks = this.options.callbacks?.() ?? {};
@@ -136,6 +150,7 @@ export class ProgramSession {
 
   private release() {
     this.lifetime++;
+    this.mutationForms.clear();
     this.unsubscribe();
     this.runtime.unmount();
     this.frame?.view.store.dispose();
@@ -152,14 +167,16 @@ export class ProgramSession {
       get: (target, key) => {
         const handler: unknown = Reflect.get(target, key);
         if (typeof handler !== "function") return handler;
-        return (...args: unknown[]) => this.startTool(() => Reflect.apply(handler, target, args));
+        return (...args: unknown[]) => this.startTool(() => Reflect.apply(handler, target, args), key, args[0]);
       },
     });
   }
 
-  private async startTool(run: () => unknown, lifetime = this.lifetime): Promise<unknown> {
-    if (this.disposed || lifetime !== this.lifetime) throw new Error("The OpenUI tool request was cancelled.");
-    if (this.blocked || this.streaming) {
+  private async startTool(run: () => unknown, key: PropertyKey, input: unknown): Promise<unknown> {
+    if (this.disposed) return;
+    if (!this.blocked && !this.streaming) return run();
+    const lifetime = this.lifetime;
+    while (this.blocked || this.streaming) {
       await new Promise<void>((resolve, reject) => {
         const finish = (cancel: boolean) => {
           this.waitingTools.delete(finish);
@@ -168,9 +185,12 @@ export class ProgramSession {
         };
         this.waitingTools.add(finish);
       });
-      return this.startTool(run, lifetime);
+      if (this.disposed || lifetime !== this.lifetime) return;
     }
-    return run();
+    // Core discards a resolved fetch whose key no longer belongs to this reader.
+    const manager = this.frame?.view.queryManager;
+    const ids = this.parseResult?.queryStatements.map(({ statementId }) => statementId) ?? [];
+    if (manager && hasCurrentRead(manager, ids, key, input)) return run();
   }
 
   private gateActions(view: RendererView): TriggerAction {
@@ -186,6 +206,9 @@ export class ProgramSession {
       for (const step of action.steps) {
         if (!allowed()) return;
         if (step.type === ACTION_STEPS.Run && step.refType === "mutation") {
+          if (view.queryManager.getMutationResult(step.statementId)?.status === "loading") return;
+          if (form === undefined) this.mutationForms.delete(step.statementId);
+          else this.mutationForms.set(step.statementId, form);
           const mutation = this.parseResult?.mutationStatements.find(({ statementId }) => statementId === step.statementId);
           const args = mutation?.argsAST ? evaluate(mutation.argsAST, view.evaluationContext) : undefined;
           if (!await view.queryManager.fireMutation(step.statementId, args && typeof args === "object" ? { ...args } : {})) return;
@@ -207,9 +230,9 @@ export class ProgramSession {
   private render() {
     if (this.disposed) return;
     this.queued = false;
-    const { view } = this.runtime.render(this.source, this.streaming);
+    const { view } = this.runtime.render(this.program, this.streaming);
     this.blocked = view.isStreaming;
-    const queries = this.tools.attach(view.queryManager);
+    const queries = this.tools.attach(view);
     if (this.streaming) queries.pausePolling();
     if (this.mounted) this.runtime.commit();
     else {
@@ -221,11 +244,13 @@ export class ProgramSession {
       view.queryManager.invalidate();
     }
     // Initialization and query registration can change the frame during commit.
-    const current = this.runtime.render(this.source, this.streaming);
+    const current = this.runtime.render(this.program, this.streaming);
     if (!this.blocked) for (const finish of this.waitingTools) finish(false);
     if (this.rawFrame === current) return;
     this.rawFrame = current;
-    this.frame = { ...current, view: { ...current.view, triggerAction: this.gateActions(current.view) } };
+    const tree = displayTree(current.tree, current.view, this.parseResult,
+      this.options.library ?? defaultLibrary);
+    this.frame = { tree, view: { ...current.view, triggerAction: this.gateActions(current.view) } };
     this.options.draw(this.frame);
   }
 }

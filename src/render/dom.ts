@@ -77,6 +77,7 @@ export interface FieldValidation {
 export interface FormScope {
   name: string;
   fields: Set<FieldValidation>;
+  values: Map<string, { componentType: string; read(): unknown }>;
 }
 export interface FieldLabel {
   id: string;
@@ -147,6 +148,7 @@ export interface DomHost {
   document: Document;
   view: RendererView;
   create(element: ElementNode): DomNode;
+  registerForm(form: FormScope): void;
   report(error: OpenUIError): void;
 }
 
