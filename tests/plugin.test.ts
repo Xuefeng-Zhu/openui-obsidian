@@ -16,7 +16,10 @@ note = Input("note", "Note", "text", null, $note)
 echo = TextContent($note)`;
 
 const disposables: (() => void)[] = [];
-afterEach(() => { disposables.splice(0).forEach((dispose) => dispose()); });
+afterEach(() => {
+  disposables.splice(0).forEach((dispose) => dispose());
+  document.querySelectorAll(".notice").forEach((notice) => notice.remove());
+});
 
 async function loadPlugin(app = new App()) {
   const plugin = new OpenUIPlugin(app as unknown as ObsidianApp, manifest);
