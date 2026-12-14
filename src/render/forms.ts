@@ -62,7 +62,9 @@ export const formControl: Builder = (node) => {
 
 export function setInputValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: unknown) {
   const next = text(value);
-  if (el.value !== next) el.value = next;
+  if (el.value === next) return false;
+  el.value = next;
+  return true;
 }
 
 class Field implements FieldValidation {
@@ -160,8 +162,17 @@ export const input: Builder = (node) => {
   const field = new Field(node, multiline ? "textarea" : "input");
   const component = multiline ? new TextAreaComponent(field.container) : new TextComponent(field.container);
   const el = component.inputEl;
-  component.onChange(field.change);
-  node.on(el, "blur", field.blur);
+  // A primary action keeps focus on the field. If it clears the value,
+  // leaving that reset field is not a new attempt to fill it in.
+  let clearedWhileFocused = false;
+  component.onChange((value) => {
+    clearedWhileFocused = false;
+    field.change(value);
+  });
+  node.on(el, "blur", () => {
+    if (!clearedWhileFocused) field.blur();
+    clearedWhileFocused = false;
+  });
   return (props, scope) => {
     const value = field.configure(props, scope);
     const placeholder = text(props.placeholder);
@@ -170,7 +181,10 @@ export const input: Builder = (node) => {
       const type = enumValue(props.type, ["text", "email", "password", "number", "url"], "text");
       if (el.type !== type) el.type = type;
     } else attr(el, "rows", String(Math.max(1, Math.min(100, number(props.rows, 3)))));
-    setInputValue(el, value);
+    if (setInputValue(el, value)) {
+      clearedWhileFocused = el.ownerDocument.activeElement === el && el.value === "";
+      field.showError(undefined);
+    }
     field.connect([el]);
   };
 };

@@ -841,11 +841,15 @@ append = Mutation("append_to_note", {path: "Demo.md", text: " updated"})`, el, c
     expect(await app.vault.read(file)).toBe("Initial");
     [...dialog()!.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!.click();
     await vi.waitFor(() => expect(el.textContent).toContain("Vault write cancelled"));
+    expect(el.textContent).not.toContain("failed");
+    expect(el.querySelector('[aria-label="Retry mutation append"]')).toBeNull();
+    expect(el.querySelector("details.openui-diagnostics:not([hidden])")).toBeNull();
     expect(await app.vault.read(file)).toBe("Initial");
     add.click();
     [...dialog()!.querySelectorAll("button")].find((button) => button.textContent === "Confirm write")!.click();
     await vi.waitFor(async () => expect(await app.vault.read(file)).toBe("Initial updated"));
     await vi.waitFor(() => expect(el.textContent).toContain("Initial updated"));
+    expect(el.textContent).not.toContain("Vault write cancelled");
     await app.vault.modify(file, "Updated elsewhere");
     app.metadataCache.trigger("changed", file);
     app.metadataCache.trigger("resolved");
@@ -1618,6 +1622,20 @@ describe("recorded OpenUI streams", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("uses singular labels for one tag and its one matching note", async () => {
+    const { app, mock } = await loadPlugin();
+    const file = await app.vault.create("Launch plan.md", "#project");
+    app.metadataCache.setFileCache(file, { tags: [{ tag: "#project" }] });
+    const el = container();
+    mock.codeBlocks.get("openui-stream")!("tag-explorer", el, context("Showcase.md", 0));
+    await vi.waitFor(() => expect(el.querySelector('[role="status"]')?.textContent).toBe("Done"), { timeout: 3000 });
+    const count = () => el.querySelector('[data-statement="count"]')?.textContent;
+    expect(count()).toBe("1 distinct tag");
+    enter(el.querySelector("select")!, "#project");
+    await vi.waitFor(() => expect(el.textContent).toContain("Launch plan.md"));
+    expect(count()).toBe("1 matching note");
+  });
+
   it("replays all four note blocks against real vault tool fixtures and submits the project form", async () => {
     const { app, mock, plugin } = await loadPlugin();
     plugin.updateSettings({ confirmVaultWrites: false });
@@ -1643,6 +1661,9 @@ describe("recorded OpenUI streams", () => {
       expect(block.querySelector("details.openui-diagnostics")?.hasAttribute("hidden")).toBe(true);
     }), { timeout: 3000 });
     expect(blocks[0].textContent).toContain("Read the chapter");
+    expect(blocks[0].querySelector('[data-statement="summary"]')?.textContent).toBe("1 matching task");
+    expect(blocks[1].textContent).toContain("1 book in the vault");
+    expect(blocks[3].textContent).toContain("2 distinct tags");
     expect(blocks[1].textContent).toContain("The Reading Book");
     expect(blocks[1].textContent).toContain("Mira Jones");
     expect(blocks[2].textContent).toContain("Existing");
@@ -1654,10 +1675,21 @@ describe("recorded OpenUI streams", () => {
     [...blocks[0].querySelectorAll("button")].find((button) => button.textContent === "Complete")!.click();
     await vi.waitFor(async () => expect(await app.vault.read(book)).toContain("- [x] Read the chapter"));
     enter(blocks[2].querySelector("input")!, "Launch plan.md");
-    enter(blocks[2].querySelector("textarea")!, "Plan the release");
+    const summary = blocks[2].querySelector("textarea")!;
+    summary.focus();
+    enter(summary, "Plan the release");
     [...blocks[2].querySelectorAll("button")].find((button) => button.textContent === "Create project")!.click();
     await vi.waitFor(() => expect(blocks[2].textContent).toContain("Created Launch plan.md"));
     expect(await app.vault.read(app.vault.getFileByPath("Launch plan.md")!)).toContain("Plan the release");
+    expect(summary.value).toBe("");
+    summary.blur();
+    expect(summary.hasAttribute("aria-invalid")).toBe(false);
+    expect(blocks[2].querySelector(".openui-field-error:not([hidden])")).toBeNull();
+    summary.focus();
+    enter(summary, "Another project");
+    enter(summary, "");
+    summary.blur();
+    expect(summary.getAttribute("aria-invalid")).toBe("true");
   });
 });
 

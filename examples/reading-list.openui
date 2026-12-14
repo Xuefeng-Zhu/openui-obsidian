@@ -1,6 +1,6 @@
 root = Stack([header, summary, booksTable])
 header = InlineHeader("Reading list", "Books from notes tagged #reading. Add author and status to the note properties.")
-summary = TextContent(@Count(books) + " books in the vault", "small-heavy")
+summary = TextContent(@Count(books) == 1 ? "1 book in the vault" : @Count(books) + " books in the vault", "small-heavy")
 booksTable = Table([titles, authors, statuses])
 titles = Col("Book", @Each(books, "book", book.frontmatter.title || book.title))
 authors = Col("Author", @Each(books, "book", book.frontmatter.author || "—"))

@@ -6,6 +6,7 @@ import type { RendererView } from "@openuidev/lang-core/runtime";
 import { ProgramSession, type ProgramFrame, type ProgramOptions } from "../core/program";
 import type { OpenUILibrary } from "../core/extensions";
 import type { DefaultComponent } from "../core/library";
+import { isCancelledVaultWrite, vaultWriteCancelled } from "../vault-tools";
 import { button, dispatchAction, followUp, validateForm } from "./actions";
 import { chart, chartDatum } from "./charts";
 import {
@@ -216,7 +217,7 @@ export class OpenUIRenderer {
           handler?.({ ...event, formState });
         },
         onError: (errors) => {
-          this.programErrors = errors.map(error => {
+          this.programErrors = errors.filter(error => !isCancelledVaultWrite(error)).map(error => {
             const reason = error.code === "unknown-component" && error.component &&
               options.registrationError?.(error.component);
             return reason ? { ...error, message: reason } : error;
@@ -301,8 +302,9 @@ export class OpenUIRenderer {
     this.root.update(tree.root ? [tree.root] : [], true);
     this.showDiagnostics(view.isStreaming ? this.programErrors : [...this.programErrors, ...this.renderErrors]);
     const { __openui_errors: errors, __openui_refetching: refetching } = view.queryManager.getSnapshot();
-    this.failureItems.update(errors.filter(({ source }) => source === "query" || source === "mutation")
-      .map(this.session.publicError));
+    const toolErrors = errors.filter(({ source }) => source === "query" || source === "mutation")
+      .map(this.session.publicError);
+    this.failureItems.update(toolErrors.filter(error => !isCancelledVaultWrite(error)));
     attr(this.failures, "hidden", this.failures.childElementCount ? null : "");
     const mutations = this.session.parseResult?.mutationStatements ?? [];
     const loading: string[] = [];
@@ -315,6 +317,7 @@ export class OpenUIRenderer {
     const toolMessage = [
       tree.isQueryLoading && (refetching.length ? "Refreshing data…" : "Loading data…"),
       loading.length && "Running " + loading.join(", ") + "…",
+      toolErrors.some(error => error.statementId && !loading.includes(error.statementId) && isCancelledVaultWrite(error)) && vaultWriteCancelled,
       completed.length && "Completed: " + completed.join(", "),
     ].filter(Boolean).join(" ");
     setText(this.toolStatus, toolMessage);

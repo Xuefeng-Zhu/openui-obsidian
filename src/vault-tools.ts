@@ -1,4 +1,5 @@
 import { getAllTags, normalizePath, type App, type TFile } from "obsidian";
+import type { OpenUIError } from "@openuidev/lang-core";
 import { z } from "zod/v4";
 import type { ExtensionRegistry } from "./core/extensions";
 
@@ -20,6 +21,16 @@ export function notePath(raw: string) {
 
 export type ConfirmWrite = (operation: string, path: string) => Promise<boolean>;
 
+export const vaultWriteCancelled = "Vault write cancelled.";
+
+// Core 1.3 converts rejected mutations to plain errors. Keep the rejection
+// so the action stops before any follow-up steps (including form resets).
+export function isCancelledVaultWrite(error: OpenUIError) {
+  return error.source === "mutation" && error.code === "tool-error" &&
+    ["create_note", "append_to_note", "set_frontmatter", "toggle_task"].includes(error.toolName ?? "") &&
+    error.message === `Mutation "${error.toolName}" failed: ${vaultWriteCancelled}`;
+}
+
 export function registerVaultTools(app: App, api: ExtensionRegistry["api"], confirm: ConfirmWrite) {
   const { vault, metadataCache } = app;
   const register = api.registerTool;
@@ -39,7 +50,7 @@ export function registerVaultTools(app: App, api: ExtensionRegistry["api"], conf
     return cache ? getAllTags(cache) ?? [] : [];
   };
   const write = async (operation: string, path: string, change: () => Promise<unknown>) => {
-    if (!await confirm(operation, path)) throw new Error("Vault write cancelled.");
+    if (!await confirm(operation, path)) throw new Error(vaultWriteCancelled);
     return change();
   };
   const writeToNote = (operation: string, rawPath: string, change: (file: TFile) => Promise<unknown>) => {

@@ -3,7 +3,9 @@ header = InlineHeader("Tag explorer", "Browse inline and frontmatter tags, inclu
 $tag = "#"
 options = @Each(tags, "t", SelectItem(t.tag, t.tag + " (" + t.count + ")"))
 picker = Select("tag", options, "Choose a tag", null, $tag)
-count = TextContent($tag == "#" ? @Count(tags) + " distinct tags" : @Count(notes) + " matching notes", "small-heavy")
+count = TextContent($tag == "#" ? tagCount : noteCount, "small-heavy")
+tagCount = @Count(tags) == 1 ? "1 distinct tag" : @Count(tags) + " distinct tags"
+noteCount = @Count(notes) == 1 ? "1 matching note" : @Count(notes) + " matching notes"
 matches = Table([Col("Note", @Each(notes, "note", note.path)), Col("Excerpt", @Each(notes, "note", note.excerpt))])
 tags = Query("list_tags", {}, [])
 notes = Query("search_notes", {query: $tag, limit: 25}, [])

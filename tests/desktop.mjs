@@ -72,7 +72,7 @@ async function withWindow(profile, run) {
   }
 }
 
-test("Obsidian renders Hello and streams, writes and refreshes Project tracker", async (t) => {
+test("Obsidian renders Hello, handles cancelled and confirmed writes, and explores tags", async (t) => {
   assert.ok(process.env.OBSIDIAN_BIN, "Set OBSIDIAN_BIN to the desktop executable");
   const root = await mkdtemp(join(tmpdir(), "openui-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -120,12 +120,32 @@ test("Obsidian renders Hello and streams, writes and refreshes Project tracker",
     assert.equal(await block.locator("tbody tr").count(), 0);
     await block.locator("input").fill("Launch plan.md");
     await block.locator("textarea").fill("Plan the release");
-    await block.getByRole("button", { name: "Create project" }).click();
+    const createProject = block.getByRole("button", { name: "Create project" });
+    await createProject.click();
     await page.locator(".modal").getByText("Launch plan.md", { exact: true }).waitFor();
+    await page.locator(".modal").getByRole("button", { name: "Cancel" }).click();
+    await block.getByRole("status").filter({ hasText: "Vault write cancelled." }).waitFor();
+    assert.equal((await readdir(vault)).includes("Launch plan.md"), false);
+    assert.equal(await block.locator("input").inputValue(), "Launch plan.md");
+    assert.equal(await block.locator("textarea").inputValue(), "Plan the release");
+    await checkErrors();
+
+    await block.locator("textarea").focus();
+    await createProject.click();
     await page.getByRole("button", { name: "Confirm write" }).click();
     await block.locator("tbody td").filter({ hasText: /^Launch plan\.md$/ }).waitFor();
     assert.deepEqual(await block.locator("tbody td").allInnerTexts(), ["Launch plan", "Launch plan.md"]);
     assert.match(await readFile(join(vault, "Launch plan.md"), "utf8"), /#project\s+Plan the release\s*$/);
+    await block.locator("input").focus();
+    assert.equal(await block.locator("textarea").inputValue(), "");
+    assert.equal(await block.locator(".openui-field-error:visible").count(), 0);
+    await checkErrors();
+
+    await openNote("Tags.md", "```openui-stream\ntag-explorer\n```");
+    await block.getByText("1 distinct tag", { exact: true }).waitFor();
+    await block.getByRole("combobox").selectOption("#project");
+    await block.getByText("1 matching note", { exact: true }).waitFor();
+    await block.getByText("Launch plan.md", { exact: true }).waitFor();
     await checkErrors();
 
     await page.route("https://example.org/*.svg", route => route.fulfill({
