@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { fixtures } from "./fixtures";
 
-const upstream = fileURLToPath(new URL("../../../openui/spec/fixtures/1.0/", import.meta.url));
+// CI sets OPENUI_FIXTURES to a pinned OpenUI checkout so the diff always runs.
+const required = !!process.env.OPENUI_FIXTURES;
+const upstream = process.env.OPENUI_FIXTURES
+  ?? fileURLToPath(new URL("../../../openui/spec/fixtures/1.0/", import.meta.url));
 
 function files(directory: string) {
   return readdirSync(directory, { recursive: true, withFileTypes: true })
@@ -14,7 +17,7 @@ function files(directory: string) {
     .sort();
 }
 
-it.skipIf(!existsSync(upstream))("keeps the vendored fixtures byte-identical to upstream", () => {
+it.skipIf(!required && !existsSync(upstream))("keeps the vendored fixtures byte-identical to upstream", () => {
   const upstreamFiles = files(upstream);
   expect(files(fixtures)).toEqual(upstreamFiles);
   for (const file of upstreamFiles) {
