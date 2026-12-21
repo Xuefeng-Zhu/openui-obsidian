@@ -23,7 +23,8 @@ export function programBody(source: string, requireClosed = false) {
       }
     }
     if (marker) {
-      if (match && match[1].startsWith(marker) && !match[2].trim()) {
+      // The spec lets any bare fence line close an open block.
+      if (match && !match[2].trim()) {
         if (body) blocks.push(body.join("\n"));
         marker = "";
         body = undefined;

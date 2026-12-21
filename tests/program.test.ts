@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { createProgramParser, ProgramSession, type ProgramFrame } from "../src/core/program";
+import { programBody } from "../src/core/source";
 
 describe("program sessions", () => {
   it("matches batch parsing and adopts a completed state default", () => {
@@ -106,4 +107,8 @@ it.each([
       expect(session.parseResult).toEqual(batch);
     } finally { session.dispose(); }
   }
+});
+
+it.each(["````openui\nroot = TextContent(\"a\")\n```\n", "```openui\nroot = TextContent(\"a\")\n~~~\n"])("closes a block at any bare fence line in %j", (source) => {
+  expect(programBody(source, true)).toBe('root = TextContent("a")');
 });
