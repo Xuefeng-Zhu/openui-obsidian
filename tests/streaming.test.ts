@@ -287,3 +287,15 @@ it("keeps the prior root mounted while a replacement name grows", () => {
   renderer.end();
   expect(root.textContent).toBe("new");
 });
+
+it.each(["", "]]>openui:content\n"])("settles a redefined statement at every split with header %j", (header) => {
+  const source = header + 'root = Stack([a, b])\na = TextContent("old a")\nb = TextContent("old b")\na = TextContent("new a"';
+  for (let cut = 1; cut < source.length; cut++) {
+    mounted?.dispose();
+    const { renderer, el } = mounted = mountRenderer();
+    renderer.push(source.slice(0, cut));
+    renderer.push(source.slice(cut));
+    renderer.end();
+    expect(el.textContent, `split at ${cut}`).toBe("new aold b");
+  }
+});

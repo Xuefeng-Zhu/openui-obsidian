@@ -1,4 +1,4 @@
-import { ACTION_STEPS, createParser, createStreamingParser, evaluate, type Library, type OpenUIError, type ParseResult } from "@openuidev/lang-core";
+import { ACTION_STEPS, buildMessage, createParser, createStreamingParser, evaluate, type Library, type OpenUIError, parseMessage, type ParseResult } from "@openuidev/lang-core";
 import {
   createRendererRuntime,
   type RendererOptions, type RendererRuntime, type RendererTree, type RendererView, type TriggerAction,
@@ -30,6 +30,14 @@ export function createProgramParser(library: Library = defaultLibrary) {
       };
     },
   };
+}
+
+// Settle only the winning content body, keeping its markers and context.
+function settledFrame(source: string) {
+  const message = parseMessage(source);
+  const settled = settledSource(message.content);
+  if (settled.source === message.content) return { source, closedTail: false };
+  return { source: buildMessage({ ...message, content: settled.source }), closedTail: settled.closedTail };
 }
 
 export interface ProgramFrame {
@@ -78,9 +86,9 @@ export class ProgramSession {
     // Let Core decode framed messages before interpreting any DSL.
     const framed = /^\]\]>openui:/m.test(source);
     const program = joinBranches(framed ? source : programBody(source));
-    const prepared = streaming || framed
+    const prepared = streaming
       ? { source: framed ? program : streamingSource(program), closedTail: false }
-      : settledSource(program);
+      : framed ? settledFrame(program) : settledSource(program);
     this.program = prepared.source;
     // Retain Core's incomplete metadata and partial flags on a moved tail.
     this.batchResult = prepared.closedTail ? createProgramParser(this.options.library).parse(source) : undefined;
