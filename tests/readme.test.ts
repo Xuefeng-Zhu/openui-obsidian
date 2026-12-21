@@ -16,3 +16,8 @@ it("documents manual installation and Chromium dependencies for a standalone che
     expect(existsSync(new URL(target, readmeUrl)), target).toBe(true);
   }
 });
+
+it("describes extension dispatch validation as on by default", () => {
+  expect(readme).not.toContain("{ submit: true }");
+  expect(readme).toContain("Pass `{ submit: false }` to skip validation for sends; mutations always validate.");
+});
